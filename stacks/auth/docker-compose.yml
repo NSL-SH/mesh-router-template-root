@@ -306,7 +306,7 @@ services:
   # only logs everyone out of this console.
   # =============================================================================
   auth-console:
-    image: ghcr.io/nsl-sh/appshield:5.1.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: auth-console
     hostname: auth-console
     restart: unless-stopped

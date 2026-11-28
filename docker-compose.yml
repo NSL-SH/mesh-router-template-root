@@ -215,7 +215,7 @@ services:
   # which is why the app verifies aud=mesh-console.
   # =============================================================================
   mesh-console:
-    image: ghcr.io/nsl-sh/appshield:5.1.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: mesh-console
     hostname: mesh-console
     restart: unless-stopped

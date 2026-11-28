@@ -67,7 +67,7 @@ services:
   # the root app). Dex also POSTs back-channel logout to http://maison/… on `pcs`.
   # The gate therefore takes the app's public name; the backend gets the suffix.
   maison:
-    image: ghcr.io/nsl-sh/appshield:5.1.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: maison
     hostname: maison
     restart: unless-stopped
