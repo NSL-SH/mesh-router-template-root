@@ -137,7 +137,7 @@ services:
   # The dashboard itself. Named `maison-app` so the gate above can own the public
   # name `maison` — see the naming note there.
   maison-app:
-    image: ghcr.io/nsl-sh/maison:1.1.116
+    image: ghcr.io/nsl-sh/maison:1.1.117
     container_name: maison-app
     hostname: maison-app
     restart: unless-stopped
@@ -153,7 +153,7 @@ services:
       # `pcs`. See the SECURITY note at the top.
       #
       # VERSION-COUPLED: enforced by a Maison image that reads
-      # IDENTITY_ASSERTION_SECRET (the release after 1.1.116). An older image
+      # IDENTITY_ASSERTION_SECRET (1.1.117 and later). An older image
       # ignores it and stays open to `pcs`.
       IDENTITY_ASSERTION_SECRET: "${MAISON_ASSERTION_SECRET:-}"
       IDENTITY_ASSERTION_AUDIENCE: "maison"
