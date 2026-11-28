@@ -7,7 +7,7 @@ the stack's web UI.
 
 | Host | Serves |
 |---|---|
-| `auth-${DOMAIN}` | Dex — issuer, login page, `/.well-known/openid-configuration` |
+| `auth.${DOMAIN}` | Dex — **issuer**, login page, `/.well-known/openid-configuration` (also on `auth-${DOMAIN}`, which still routes) |
 | `local-auth-${DOMAIN}` | Authelia — the "Local Account" login and password reset |
 | `auth-console-${DOMAIN}` | auth-console — Account and Access pages (also the Maison **Auth** tile) |
 
@@ -22,7 +22,7 @@ there on every deploy.
 |---|---|---|---|
 | `dex` | `dexidp/dex:v2.46.0` **by digest** | `pcs`, `dex-internal` | OIDC broker. Web on `5556`, client-management gRPC on `5557` |
 | `authelia` | `authelia/authelia:4.39.x` | `pcs` | Local credential store, Dex's only built-in connector |
-| `auth-registrar` | `mesh-auth` | `pcs`, `dex-internal` | `POST /register` → creates the app's client in Dex over gRPC |
+| `auth-registrar` | `mesh-auth` | `pcs`, `dex-internal`, `oidc-registration` | `POST /register` (gates, on `pcs`) and RFC 7591 `/oidc/register` (Maison, on `oidc-registration`) → the app's client in Dex over gRPC |
 | `auth-console` | `appshield` | `pcs` | AppShield gate, the only public route to the console |
 | `auth-console-app` | `auth-console` | `pcs` | Console backend. Holds the Docker socket |
 
@@ -86,7 +86,7 @@ database floor.
 The comments in `scripts/self-check/dex.config.yaml.tmpl` are the reference. What it
 contains:
 
-- **`issuer: https://auth-${DOMAIN}`**, stored in **sqlite** at `/data/dex.db`.
+- **`issuer: https://auth.${DOMAIN}`** (the dot form: it resolves to the box and carries the zone's public wildcard), stored in **sqlite** at `/data/dex.db`.
 - **`grpc.addr: dex-grpc:5557`.** The client API is **unauthenticated**. `dex-grpc` is a
   network-scoped alias that exists only on `dex-internal`, so Dex binds that one
   interface and only auth-registrar can reach the API. Do not change it to `dex`,
@@ -121,7 +121,7 @@ A drop-in holds one or more items of the `connectors:` list, indented two spaces
       issuer: https://example.org
       clientID: …
       clientSecret: …
-      redirectURI: https://auth-${DOMAIN}/callback
+      redirectURI: https://auth.${DOMAIN}/callback
 ```
 
 The directory is runtime data, so template syncs never touch it. After writing or
@@ -150,6 +150,29 @@ there is no Local Account connector yet. In that state:
 
 ## How an app logs in
 
+There are two paths, depending on who registers the app's OIDC client.
+
+### An app with its own OIDC support (Immich, …): Maison registers it
+
+1. The listing declares `x-compose-app.oidc` (its callback paths). On install and on every
+   start, Maison sends RFC 7591 `POST http://auth-registrar-dcr:9093/oidc/register` with
+   `client_name` = the app id and the redirect URIs built from the app's own addresses
+   (`APP_URLS`). It authenticates with `OIDC_REGISTRATION_TOKEN` (minted into
+   `auth/.stack.env` by `ensure-auth-stack.sh`, handed to Maison as the managed `oidc`
+   setting by `ensure-maison-stack.sh`).
+2. The registrar checks every URI against the same host rules as below, creates the client
+   in Dex, and answers RFC 7591 metadata with the secret. A later route change is an
+   RFC 7592 `PUT`; an uninstall a `DELETE`.
+3. Maison writes `OIDC_ISSUER_URL` (`https://auth.${DOMAIN}`), `OIDC_CLIENT_ID` and
+   `OIDC_CLIENT_SECRET` into the app's `.env`, and the listing maps them to the app's own
+   settings. The app talks to Dex as any OIDC client would; `auth.${DOMAIN}` resolves to
+   this box and carries the zone's public wildcard, so its server-side calls stay here.
+
+That endpoint exists only on the `oidc-registration` network (Maison and the registrar,
+created by `ensure_oidc_registration_network`), not on `pcs` where the apps are.
+
+### An AppShield gate: it registers itself
+
 1. The app's AppShield gate (container `foo`) calls `POST http://auth-registrar:9092/register`.
 2. The registrar identifies the caller **by PTR lookup of its source IP on `pcs`**, so
    it never trusts a name sent in the request. It checks every redirect URI against
@@ -157,11 +180,11 @@ there is no Local Account connector yet. In that state:
    `ROOT_CLIENT_ID` (= `DEFAULT_SERVICE_HOST`) may use the bare `${DOMAIN}`.
 3. The registrar calls `CreateClient` on Dex over gRPC and returns
    `{client_id, client_secret, issuer_url, internal_issuer_url}`.
-4. The browser goes to `auth-${DOMAIN}`. Dex shows the connector chooser and sends the
+4. The browser goes to `auth.${DOMAIN}`. Dex shows the connector chooser and sends the
    user on to Authelia (or another connector), then back.
 5. The gate uses `internal_issuer_url` (`http://dex:5556`) for discovery, the token
    exchange and JWKS, so those calls stay on the box. The issuer string, and every URL
-   the browser sees, is still `https://auth-${DOMAIN}`.
+   the browser sees, is still `https://auth.${DOMAIN}`.
 
 The registrar keeps no state. Its secret cache is in `/tmp`, so a restart rotates each
 client's secret on that client's next `/register`, and nobody notices.

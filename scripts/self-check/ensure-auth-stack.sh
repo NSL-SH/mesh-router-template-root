@@ -61,6 +61,17 @@ if [ -z "$(get_stack_env_value AUTH_CONSOLE_ASSERTION_SECRET "$AUTH_STACK_ENV")"
     echo "Generated AUTH_CONSOLE_ASSERTION_SECRET"
 fi
 
+# The bearer token of auth-registrar's RFC 7591 endpoint (REGISTRATION_TOKEN), which
+# Maison uses to register a client for each app that declares `x-compose-app.oidc`.
+# ensure-maison-stack.sh reads it from here and hands it to Maison as a managed
+# secret. Generate-once. Deleting it re-mints it; Maison picks the new one up on its
+# next self-check, and the clients it already registered keep working (their
+# registration access tokens are derived from it, so only updates fail until then).
+if [ -z "$(get_stack_env_value OIDC_REGISTRATION_TOKEN "$AUTH_STACK_ENV")" ]; then
+    stack_env_set OIDC_REGISTRATION_TOKEN "$(openssl rand -hex 32)" "$AUTH_STACK_ENV"
+    echo "Generated OIDC_REGISTRATION_TOKEN"
+fi
+
 # The auth-console gate runs as 65534 and writes sessions.json through a temp file
 # in this directory, so the DIRECTORY must be its own. Created and chowned here,
 # before `up`: left to Docker it would be root-owned. Also what converts a box

@@ -199,6 +199,8 @@ up_once()   { compose up --quiet-pull --remove-orphans -d "${UP_EXTRA[@]}"; }
 run_with_backoff "pull" pull_once
 # Every stack joins `pcs` as external (see ensure_pcs_network in library/common.sh).
 ensure_pcs_network
+# auth and maison join oidc-registration as external too; cheap when it exists.
+ensure_oidc_registration_network
 # Retrying cannot clear a name held by another project's container; evicting it
 # can (see evict_name_squatters in library/common.sh). After the pull, not before:
 # an evicted service is down until the `up` below, so keep that window short.

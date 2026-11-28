@@ -4,7 +4,7 @@
 # the self-check re-render it. Substituted tokens: ${DOMAIN} and
 # ${DEX_SESSION_KEY} (minted by ensure-dex.sh itself before rendering).
 
-issuer: https://auth-${DOMAIN}
+issuer: https://auth.${DOMAIN}
 
 # Single SQLite file living in the mounted data dir (/data -> host
 # ${DATA_ROOT}/AppData/auth/dex). Dex creates + migrates it on first start; it
@@ -14,7 +14,7 @@ storage:
   config:
     file: /data/dex.db
 
-# Caddy terminates TLS at auth-${DOMAIN} and reverse-proxies to this HTTP port.
+# Caddy terminates TLS at auth.${DOMAIN} (and auth-${DOMAIN}) and reverse-proxies to this HTTP port.
 web:
   http: 0.0.0.0:5556
 

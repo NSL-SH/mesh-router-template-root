@@ -290,8 +290,9 @@ write_local_account_connector() {
         - "${ROOT_CA}"
       clientID: dex
       clientSecret: "${AUTHELIA_DEX_SECRET}"
-      # Dex's own connector callback.
-      redirectURI: https://auth-\${DOMAIN}/callback
+      # Dex's own connector callback, on the issuer's host (dot form since the
+      # issuer moved off auth-\${DOMAIN}; Authelia accepts both, see the client below).
+      redirectURI: https://auth.\${DOMAIN}/callback
       # Authelia 4.39 returns scope claims (preferred_username, email, name) from
       # its userinfo endpoint rather than in the ID token, so Dex must fetch it.
       getUserInfo: true
@@ -456,7 +457,11 @@ ${JWKS_KEY}
         # Dex is a trusted first-party broker running its own skipApprovalScreen,
         # so never show Authelia's consent screen for it.
         consent_mode: 'implicit'
+        # Dex's callback is <issuer>/callback. The issuer is the dot form; the dash
+        # one stays allowed so a Dex still running the old config during the
+        # switch keeps logging people in.
         redirect_uris:
+          - 'https://auth.${DOMAIN}/callback'
           - 'https://auth-${DOMAIN}/callback'
         # 'groups' carries each user's users_database.yml groups through Dex to
         # the apps. It is what an AppShield gate's OIDC_REQUIRED_GROUPS checks

@@ -193,16 +193,19 @@ services:
   # this is invisible.
   # =============================================================================
   auth-registrar:
-    image: ghcr.io/nsl-sh/mesh-auth:1.1.9
+    # >= 1.2.0 for the RFC 7591/7592 endpoint (REGISTRATION_TOKEN below).
+    image: ghcr.io/nsl-sh/mesh-auth:1.2.0
     container_name: auth-registrar
     hostname: auth-registrar
     cpu_shares: 40
     restart: unless-stopped
     logging: *logging
     environment:
-      ISSUER_URL: https://auth-${DOMAIN}
+      # The dot form, exactly as Dex's own `issuer:` (dex.config.yaml.tmpl): it is
+      # the `iss` of every token, so the two must match. auth-${DOMAIN} still routes.
+      ISSUER_URL: https://auth.${DOMAIN}
       # The same issuer as reached from inside the box: Dex's own listener on
-      # `pcs`, the one Caddy proxies auth-${DOMAIN} to. Returned from /register as
+      # `pcs`, the one Caddy proxies auth.${DOMAIN} to. Returned from /register as
       # `internal_issuer_url`; an AppShield >= 3.1.0 gate sends its discovery,
       # code exchange and key fetch there instead of resolving the public
       # hostname. The issuer above stays the identity. `dex` and not the dex-grpc
@@ -254,11 +257,25 @@ services:
       # Empty on a stock box: install.sh claims the account, so there is nothing
       # to finish in a browser. Needs mesh-auth >= 1.1.8.
       SETUP_URL: "${SETUP_URL:-}"
+      # RFC 7591/7592 client registration (mesh-auth >= 1.2.0), for Maison: it
+      # registers a client for each app that declares `x-compose-app.oidc` and
+      # writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into that app's
+      # .env. Minted by ensure-auth-stack.sh into auth/.stack.env;
+      # ensure-maison-stack.sh hands the same value to Maison as a managed secret.
+      # Empty = no endpoint.
+      REGISTRATION_TOKEN: "${OIDC_REGISTRATION_TOKEN:-}"
+      # Bound to the network-scoped alias below, so the endpoint exists only on
+      # oidc-registration (Maison), never on `pcs` (the apps): the dex-grpc trick.
+      DCR_LISTEN: auth-registrar-dcr:9093
     expose:
       - "9092"
+      - "9093"   # DCR, on oidc-registration only
     networks:
       pcs: null            # /register from app sidecars + PTR attestation
       dex-internal: null   # gRPC to Dex
+      oidc-registration:   # DCR from Maison
+        aliases:
+          - auth-registrar-dcr
     # NO depends_on: dex. Dex is absent while it has no connector (dex_wanted), and
     # a depends_on would make every `up` of this stack start it again. The
     # registrar dials Dex lazily and answers 503 login_unavailable while it is gone.
@@ -393,6 +410,16 @@ networks:
   dex-internal:
     name: dex-internal
     internal: true
+
+  # auth-registrar's RFC 7591 endpoint and Maison, nothing else. The DCR listener
+  # binds to the `auth-registrar-dcr` alias, which exists only in this network's
+  # DNS scope, so the apps on `pcs` cannot reach it even knowing the port.
+  # Created --internal by ensure_oidc_registration_network (library/common.sh,
+  # called by deploy-stack.sh) and owned by no stack, like `pcs`: the maison stack
+  # joins it too, and must still come up when this one could not.
+  oidc-registration:
+    name: oidc-registration
+    external: true
 
   # Dex and Authelia, nothing else: the Local Account connector's back-channel.
   # Not dex-internal, whose gRPC port is Dex's unauthenticated admin API — Authelia

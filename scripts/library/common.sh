@@ -742,6 +742,19 @@ ensure_pcs_network() {
         pcs >/dev/null && echo "Created network 'pcs'"
 }
 
+# The network between Maison and auth-registrar's RFC 7591 endpoint, and nothing
+# else (see the auth stack's docker-compose.yml). --internal: no egress of its own,
+# both members have pcs. Owned by no stack, like pcs, so that the maison stack, which
+# joins it as external, never depends on the auth stack having come up. Never give it
+# to an app: the endpoint mints OIDC clients.
+#
+# Usage: ensure_oidc_registration_network
+ensure_oidc_registration_network() {
+    docker network inspect oidc-registration >/dev/null 2>&1 && return 0
+    docker network create --internal oidc-registration >/dev/null \
+        && echo "Created network 'oidc-registration'"
+}
+
 # Remove a network another compose project created, so <project> can recreate it
 # as its own.
 #

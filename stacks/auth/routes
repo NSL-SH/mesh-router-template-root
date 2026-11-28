@@ -3,8 +3,11 @@
 # self-check into docker-compose.override.yml beside the deployed stack, once per
 # routing domain of the box (routing_domains in scripts/library/common.sh), so the
 # compose file itself names no domain.
-# Dex, the box's OIDC broker. Its issuer is auth-${DOMAIN}: dash form only.
-dex|auth|5556|nodot
+# Dex, the box's OIDC broker. Its issuer is auth.${DOMAIN}, the dot form: it resolves
+# to the box itself and carries the zone's public wildcard, so an app's server-side
+# OIDC calls stay off the gateway. The dash names keep routing for anything that
+# still has the old issuer cached.
+dex|auth|5556
 # Authelia, the "Local Account" connector behind Dex: a distinct host from Dex's.
 # Its issuer is dash-form too. It serves HTTPS itself (the auth stack's own
 # certificate, see ensure-authelia.sh), so Caddy speaks TLS to it.

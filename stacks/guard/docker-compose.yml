@@ -55,7 +55,7 @@ services:
       GUARD_CONFIG_HASH: ${GUARD_CONFIG_HASH:-}
       # Dex's issuer host: a 303 on its /callback is a completed SSO login, and its
       # source is allowlisted on this box for SSO_ALLOW_DAYS.
-      SSO_HOST: auth-${DOMAIN}
+      SSO_HOST: auth.${DOMAIN}
       SSO_ALLOW_DAYS: ${MESH_GUARD_SSO_ALLOW_DAYS:-90}
       # Maison's dashboard hosts (ensure-guard-stack.sh): a request there whose response
       # Maison marked X-Maison-Auth is a signed-in user, allowlisted the same way.

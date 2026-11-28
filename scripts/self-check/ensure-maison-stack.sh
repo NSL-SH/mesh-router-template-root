@@ -203,6 +203,29 @@ else
     maison_cli settings release feedback || CLI_FAILED=1
 fi
 
+# OIDC client provisioning: Maison registers a client for each app that declares
+# `x-compose-app.oidc` (native-OIDC apps such as Immich) at auth-registrar's RFC 7591
+# endpoint, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into
+# that app's .env. On while this box runs its own login (the auth stack and its
+# registration token); released when the mesh .env brings its own issuer, whose
+# shared client the apps get through .env.app above instead. AppShield gates are
+# untouched: they declare no `oidc` block and keep OIDC_REGISTRAR_URL.
+#
+# The issuer is Dex's (dex.config.yaml.tmpl), and backchannel=internal because Dex
+# reaches each app's container on `pcs`. A Maison older than the `oidc` setting
+# refuses it: warn and carry on, the apps are then simply not provisioned.
+OIDC_REG_TOKEN_VAL="$(get_stack_env_value OIDC_REGISTRATION_TOKEN "$AUTH_STACK_ENV" 2>/dev/null || true)"
+DOMAIN_VAL="$(env_get DOMAIN)"
+if [ -z "$OIDC_ISSUER_URL_VAL" ] && [ -n "$OIDC_REG_TOKEN_VAL" ] && [ -n "$DOMAIN_VAL" ] \
+    && json_safe "$DOMAIN_VAL"; then
+    { printf '%s' "$OIDC_REG_TOKEN_VAL" | maison_cli secret set oidc_registration_token \
+        && printf '{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.%s","token":"${secret:oidc_registration_token}","backchannel":"internal"}' "$DOMAIN_VAL" \
+            | maison_cli settings set oidc --owner "$OWNER"; } \
+        || log_warn "Maison refused the oidc setting (an image older than OIDC provisioning?); native-OIDC apps get no SSO client"
+else
+    maison_cli settings release oidc 2>/dev/null || true
+fi
+
 if [ "$CLI_FAILED" -ne 0 ]; then
     log_error "Maison refused one or more managed settings (see above)"
     exit 1

@@ -265,6 +265,10 @@ services:
       - "8080"   # NEVER `ports:` — see the security note at the top of this file
     networks:
       pcs: null
+      # auth-registrar's RFC 7591 endpoint (http://auth-registrar-dcr:9093), where
+      # Maison registers an OIDC client for each app that declares
+      # `x-compose-app.oidc`. Only this container joins it; never the gate above.
+      oidc-registration: null
     volumes:
       - type: bind
         source: ${DATA_ROOT:-/DATA}
@@ -293,6 +297,11 @@ networks:
   # every one, this included, only attaches to it.
   pcs:
     name: pcs
+    external: true
+  # Created --internal by ensure_oidc_registration_network (library/common.sh), owned
+  # by no stack, so this one comes up whether or not the auth stack did.
+  oidc-registration:
+    name: oidc-registration
     external: true
 
 # The dashboard tiles itself. Maison reads this in preference to x-casaos, field by
