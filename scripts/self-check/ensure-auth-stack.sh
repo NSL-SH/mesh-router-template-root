@@ -139,4 +139,28 @@ if [ "$FAILED" -eq 0 ] && [ -d "$LEGACY_FRONTEND" ] && [ -f "$DEX_HOME/frontend/
     rm -rf "$LEGACY_FRONTEND" && echo "Removed legacy $LEGACY_FRONTEND (login theme is rendered at $DEX_HOME/frontend)"
 fi
 
+# GATES FOLLOW DEX'S ISSUER. An AppShield gate keeps the registration it got from
+# auth-registrar (issuer included) for its container's lifetime, and Dex still
+# answers discovery on the old host, so after the issuer changes (auth-${DOMAIN} ->
+# auth.${DOMAIN}) a running gate keeps sending people to the old issuer and then
+# refuses the ID token Dex signs with the new one: every SSO login fails until the
+# gate restarts. Restart every gate on the box, store apps' included, once per
+# issuer change; gate sessions are on disk, so nobody signed in is signed out.
+#
+# The last issuer gates were restarted for is recorded in .dex-issuer. A box with
+# no record yet (every box, the first time this runs) restarts them once.
+ISSUER_MARK="$AUTH_DIR/.dex-issuer"
+DEX_ISSUER="$(sed -n 's/^issuer:[[:space:]]*//p' "$DEX_HOME/config.yaml" 2>/dev/null | head -n1)"
+if [ "$FAILED" -eq 0 ] && [ -n "$DEX_ISSUER" ] && [ -n "$(dex_id)" ] \
+    && [ "$(cat "$ISSUER_MARK" 2>/dev/null || true)" != "$DEX_ISSUER" ]; then
+    GATE_FAILED=0
+    for gate in $(docker ps --format '{{.Names}} {{.Image}}' | awk '$2 ~ /\/appshield(:|@|$)/ {print $1}'); do
+        docker restart "$gate" >/dev/null 2>&1 || { echo "WARN: could not restart gate $gate"; GATE_FAILED=1; }
+    done
+    if [ "$GATE_FAILED" -eq 0 ]; then
+        printf '%s\n' "$DEX_ISSUER" >"$ISSUER_MARK"
+        echo "Restarted the AppShield gates for Dex issuer $DEX_ISSUER"
+    fi
+fi
+
 exit "$FAILED"
