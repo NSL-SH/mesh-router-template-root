@@ -107,6 +107,14 @@ oidc_gate_origins() {
     printf '%s' "$out"
 }
 
+# Compose takes a variable from the environment over the project's .env, and the
+# mesh template's common.sh exports every key of the mesh .env when it is sourced. A
+# value just rewritten here would lose to that stale copy, so drop it from the
+# environment: every later `docker compose` in this shell then reads the file.
+_og_forget() {
+    unset "${1}_OIDC_CLIENT_ID" "${1}_OIDC_CLIENT_SECRET" "${1}_OIDC_PUBLIC_URL"
+}
+
 # _og_call <method> <url> <bearer> <body> — prints the body, then the HTTP status on
 # its own last line. The bearer goes through the environment, not the command line.
 _og_call() {
@@ -153,6 +161,7 @@ oidc_gate_register() {
         && [ "$(_og_get "${p}_OIDC_REGISTERED" "$env")" = "$fp" ]; then
         if [ "$(_og_get "${p}_OIDC_PUBLIC_URL" "$env")" != "$origins" ]; then
             _og_set "${p}_OIDC_PUBLIC_URL" "$origins" "$env"
+            _og_forget "$p"
             OIDC_GATE_CHANGED=1
         fi
         return 0
@@ -175,6 +184,7 @@ oidc_gate_register() {
                 [ -n "$o" ] && [ "$o" != "$rat" ] && _og_set "${p}_OIDC_REGISTRATION_ACCESS_TOKEN" "$o" "$env"
                 _og_set "${p}_OIDC_PUBLIC_URL" "$origins" "$env"
                 _og_set "${p}_OIDC_REGISTERED" "$fp" "$env"
+                _og_forget "$p"
                 OIDC_GATE_CHANGED=1
                 _og_log info "oidc-gate: updated client $id (${#list[@]} origin(s))"
                 return 0
@@ -219,6 +229,7 @@ oidc_gate_register() {
     _og_set "${p}_OIDC_REGISTRATION_CLIENT_URI" "$uri" "$env"
     _og_set "${p}_OIDC_PUBLIC_URL" "$origins" "$env"
     _og_set "${p}_OIDC_REGISTERED" "$fp" "$env"
+    _og_forget "$p"
     OIDC_GATE_CHANGED=1
     _og_log info "oidc-gate: registered client $id (${#list[@]} origin(s))"
 }
@@ -240,6 +251,8 @@ oidc_gate_apply() {
     fi
     files=(-f "$dir/docker-compose.yml")
     [ -f "$dir/docker-compose.override.yml" ] && files+=(-f "$dir/docker-compose.override.yml")
-    docker compose --project-directory "$dir" "${files[@]}" up -d --no-deps "$svc" >/dev/null \
-        && _og_log info "oidc-gate: recreated $svc with its client"
+    # env -u: see _og_forget. Compose recreates the gate only if its config changed.
+    env -u "${p}_OIDC_CLIENT_ID" -u "${p}_OIDC_CLIENT_SECRET" -u "${p}_OIDC_PUBLIC_URL" \
+        docker compose --project-directory "$dir" "${files[@]}" up -d --no-deps "$svc" >/dev/null 2>&1 \
+        && _og_log info "oidc-gate: handed the client to $svc"
 }
