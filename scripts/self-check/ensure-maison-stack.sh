@@ -236,7 +236,7 @@ DOMAIN_VAL="$(env_get DOMAIN)"
 if [ -z "$OIDC_ISSUER_URL_VAL" ] && [ -n "$OIDC_REG_TOKEN_VAL" ] && [ -n "$DOMAIN_VAL" ] \
     && json_safe "$DOMAIN_VAL"; then
     { printf '%s' "$OIDC_REG_TOKEN_VAL" | maison_cli secret set oidc_registration_token \
-        && printf '{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.%s","token":"${secret:oidc_registration_token}","backchannel":"internal"}' "$DOMAIN_VAL" \
+        && printf '{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.%s","token":"${secret:oidc_registration_token}","backchannel":"internal","account_url":"https://auth-console.%s/","sign_out_url":"/AppShield/logout"}' "$DOMAIN_VAL" "$DOMAIN_VAL" \
             | maison_cli settings set oidc --owner "$OWNER"; } \
         || log_warn "Maison refused the oidc setting (an image older than OIDC provisioning?); native-OIDC apps get no SSO client"
 else

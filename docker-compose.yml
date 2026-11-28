@@ -215,7 +215,7 @@ services:
   # which is why the app verifies aud=mesh-console.
   # =============================================================================
   mesh-console:
-    image: ghcr.io/nsl-sh/appshield:5.0.0
+    image: ghcr.io/nsl-sh/appshield:5.1.0
     container_name: mesh-console
     hostname: mesh-console
     restart: unless-stopped
@@ -239,6 +239,10 @@ services:
       OIDC_CLIENT_SECRET: "${MESH_CONSOLE_OIDC_CLIENT_SECRET:-unregistered}"
       PUBLIC_URL: "${MESH_CONSOLE_OIDC_PUBLIC_URL:-https://mesh-console.${DOMAIN}}"
       OIDC_SCOPES: "openid,profile,email,groups"
+      # End of sign-out (AppShield >= 5.1): after Dex has ended its session and the
+      # back-channel has signed every gate out, hand the browser to the Local Account
+      # logout, or Authelia's own 30-day session signs the user straight back in.
+      LOGOUT_REDIRECT_URL: "https://local-auth-${DOMAIN}/logout"
       # Discovery, the code exchange and the JWKS fetch go container to container;
       # the issuer string, the tokens and every URL the browser sees stay public.
       OIDC_INTERNAL_ISSUER_URL: "http://dex:5556"

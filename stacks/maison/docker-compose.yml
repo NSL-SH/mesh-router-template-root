@@ -67,7 +67,7 @@ services:
   # the root app). Dex also POSTs back-channel logout to http://maison/… on `pcs`.
   # The gate therefore takes the app's public name; the backend gets the suffix.
   maison:
-    image: ghcr.io/nsl-sh/appshield:5.0.0
+    image: ghcr.io/nsl-sh/appshield:5.1.0
     container_name: maison
     hostname: maison
     restart: unless-stopped
@@ -92,6 +92,10 @@ services:
       OIDC_CLIENT_SECRET: "${MAISON_OIDC_CLIENT_SECRET:-unregistered}"
       PUBLIC_URL: "${MAISON_OIDC_PUBLIC_URL:-https://maison.${DOMAIN}}"
       OIDC_SCOPES: "openid,profile,email,groups"
+      # End of sign-out (AppShield >= 5.1): after Dex has ended its session and the
+      # back-channel has signed every gate out, hand the browser to the Local Account
+      # logout, or Authelia's own 30-day session signs the user straight back in.
+      LOGOUT_REDIRECT_URL: "https://local-auth-${DOMAIN}/logout"
       # Discovery, the code exchange and the JWKS fetch go container to container;
       # the issuer string, the tokens and every URL the browser sees stay public.
       OIDC_INTERNAL_ISSUER_URL: "http://dex:5556"
@@ -137,7 +141,7 @@ services:
   # The dashboard itself. Named `maison-app` so the gate above can own the public
   # name `maison` — see the naming note there.
   maison-app:
-    image: ghcr.io/nsl-sh/maison:1.1.119
+    image: ghcr.io/nsl-sh/maison:1.1.120
     container_name: maison-app
     hostname: maison-app
     restart: unless-stopped
