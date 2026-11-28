@@ -142,6 +142,10 @@ if [ -z "$(get_stack_env_value MAISON_ASSERTION_SECRET "$MAISON_STACK_ENV" 2>/de
     echo "Generated MAISON_ASSERTION_SECRET"
 fi
 
+# The gate's OIDC client (library/oidc-gate.sh), into the same .stack.env, so the
+# deploy starts the gate with it.
+register_platform_gate_before_deploy maison "$MAISON_STACK_ENV"
+
 DEPLOY_RC=0
 "$SCRIPTS_DIR/tools/deploy-stack.sh" maison "$MAISON_DIR" \
     "DOCKER_GID=$DOCKER_GID" \
@@ -219,8 +223,10 @@ fi
 # endpoint, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into
 # that app's .env. On while this box runs its own login (the auth stack and its
 # registration token); released when the mesh .env brings its own issuer, whose
-# shared client the apps get through .env.app above instead. AppShield gates are
-# untouched: they declare no `oidc` block and keep OIDC_REGISTRAR_URL.
+# shared client the apps get through .env.app above instead. A store gate is
+# provisioned once its listing declares an `oidc` block (AppShield 5.0 static mode);
+# one still on AppShield 4.x keeps OIDC_REGISTRAR_URL from .env.app. The platform's
+# own gates (this stack's included) are the template's: ensure-gate-clients.sh.
 #
 # The issuer is Dex's (dex.config.yaml.tmpl), and backchannel=internal because Dex
 # reaches each app's container on `pcs`. A Maison older than the `oidc` setting

@@ -365,6 +365,12 @@ cmd_claim() {
         bash "$SCRIPTS_DIR/self-check/ensure-dex.sh" >/dev/null 2>&1 \
             || echo "WARNING: ensure-dex.sh failed; the Local Account connector appears at the next self-check" >&2
     fi
+    # Dex is up now, so the platform gates can get their OIDC clients — until then
+    # they show "Sign-in is starting up". Non-fatal: the next self-check does it too.
+    if [ -f "$SCRIPTS_DIR/self-check/ensure-gate-clients.sh" ]; then
+        bash "$SCRIPTS_DIR/self-check/ensure-gate-clients.sh" >/dev/null 2>&1 \
+            || echo "WARNING: ensure-gate-clients.sh failed; the gates get their clients at the next self-check" >&2
+    fi
 
     if [ -n "${GEN_PASSWORD:-}" ]; then
         U="$username" P="$GEN_PASSWORD" yq -o=json -I=0 -n \

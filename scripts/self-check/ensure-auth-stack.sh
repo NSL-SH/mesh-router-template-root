@@ -104,6 +104,11 @@ if [ "$(dex_wanted)" = "0" ]; then
     echo "Dex has no connector yet; bringing the auth stack up without it"
 fi
 
+# auth-console's OIDC client, before the deploy builds the stack's .env from
+# .stack.env. On a first install the registrar is not up yet: ensure-gate-clients.sh
+# registers it after this stack is.
+register_platform_gate_before_deploy auth-console "$AUTH_STACK_ENV"
+
 DEPLOY_UP_ARGS="$DEX_UP_ARGS" "$SCRIPTS_DIR/tools/deploy-stack.sh" auth "$AUTH_DIR" || FAILED=1
 
 # DEX MUST NOT START BEFORE AUTHELIA ANSWERS. Dex opens every connector once, at

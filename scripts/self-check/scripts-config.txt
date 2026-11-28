@@ -54,6 +54,13 @@ ensure-auth-stack.sh
 # its AppShield gate needs auth-registrar / dex reachable by name on `pcs`.
 ensure-maison-stack.sh
 
+# The platform gates' OIDC clients (mesh-console, auth-console, maison), registered at
+# auth-registrar's RFC 7591 endpoint. Each stack's script registers its own gate before
+# its deploy when it can; this catches up whatever could not be (a fresh box, where
+# the registrar starts with the auth stack) and recreates a gate whose client changed.
+# After every gate is deployed.
+ensure-gate-clients.sh
+
 # The guard stack (crowdsec + mesh-router-guard): IP bans on the direct path, while
 # MESH_GUARD=on; brought down otherwise. After ensure-stack-up.sh: it mounts the access
 # log mesh-router-caddy writes. Nothing depends on it, so it runs after the login and

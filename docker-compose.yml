@@ -206,15 +206,16 @@ services:
   # scripts/self-check/ensure-stack-up.sh. Unset, the app refuses every
   # request — it fails closed, never open.
   #
-  # NAMING IS LOAD-BEARING, exactly as for the maison stack: the auth-registrar
-  # derives the OIDC client_id from a PTR lookup of the calling container's name
-  # and only issues redirect URIs under `<client_id>-<suffix>`, so the gate owns
-  # the public name `mesh-console` and the backend takes the `-app` suffix.
+  # NAMING IS LOAD-BEARING, exactly as for the maison stack: the gate's client is
+  # registered as client_name=mesh-console, auth-registrar only accepts redirect URIs
+  # on that name's hosts, and Dex POSTs back-channel logout to http://mesh-console/…,
+  # so the gate owns the public name `mesh-console` and the backend takes the `-app`
+  # suffix.
   # AppShield also derives the assertion audience (APP_NAME) from this hostname,
   # which is why the app verifies aud=mesh-console.
   # =============================================================================
   mesh-console:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
+    image: ghcr.io/nsl-sh/appshield:5.0.0
     container_name: mesh-console
     hostname: mesh-console
     restart: unless-stopped
@@ -227,10 +228,20 @@ services:
     expose:
       - "80"
     environment:
-      OIDC_REGISTRAR_URL: "http://auth-registrar:9092"
-      # Fallback only — the registrar's own REDIRECT_HOST_SUFFIXES decides. Both come
-      # from the routing domains this stack's routes are rendered from (stacks/*/routes).
-      REDIRECT_HOST_SUFFIXES: "${REDIRECT_HOST_SUFFIXES:-${DOMAIN}}"
+      # STATIC OIDC (AppShield 5.0): a client of the box's Dex, of this gate's own.
+      # scripts/self-check/ensure-gate-clients.sh registers it over auth-registrar's
+      # RFC 7591 endpoint (library/oidc-gate.sh) and keeps its redirect URIs in step
+      # with the routing domains; the client lives in the mesh .env. Until it exists the
+      # fallbacks keep the gate on "Sign-in is starting up" (a client Dex does not
+      # know), never on a password nobody has.
+      OIDC_ISSUER_URL: "https://auth.${DOMAIN}"
+      OIDC_CLIENT_ID: "${MESH_CONSOLE_OIDC_CLIENT_ID:-mesh-console}"
+      OIDC_CLIENT_SECRET: "${MESH_CONSOLE_OIDC_CLIENT_SECRET:-unregistered}"
+      PUBLIC_URL: "${MESH_CONSOLE_OIDC_PUBLIC_URL:-https://mesh-console.${DOMAIN}}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Discovery, the code exchange and the JWKS fetch go container to container;
+      # the issuer string, the tokens and every URL the browser sees stay public.
+      OIDC_INTERNAL_ISSUER_URL: "http://dex:5556"
       BACKEND_HOST: "mesh-console-app"
       BACKEND_PORT: "8080"
       LISTEN_PORT: "80"
@@ -243,26 +254,21 @@ services:
       IDENTITY_ASSERTION_SECRET: "${MESH_CONSOLE_ASSERTION_SECRET}"
       # The only path that answers without a login: a liveness probe, no data.
       ALLOWED_PATHS: "api/health"
-    # THE OIDC BACK-CHANNEL STAYS ON THE BOX, with nothing configured here. The
-    # issuer, https://auth-${DOMAIN}, is a PUBLIC hostname: resolved from this
+    # THE OIDC BACK-CHANNEL STAYS ON THE BOX: OIDC_INTERNAL_ISSUER_URL above. The
+    # issuer, https://auth.${DOMAIN}, is a PUBLIC hostname: resolved from this
     # container, the gate's own calls to it (discovery, the code exchange, the key
-    # fetch) would leave the box, cross the gateway and re-enter this same
-    # machine, and login would depend on the public route being up, registered
-    # and healthy. Instead auth-registrar answers /register with
-    # `internal_issuer_url: http://dex:5556` (INTERNAL_ISSUER_URL, auth stack) and
-    # AppShield >= 3.1.0 sends those calls there, container to container on `pcs`.
+    # fetch) would depend on the public route being up and healthy. With the
+    # internal address AppShield sends those calls to http://dex:5556, container to
+    # container on `pcs`.
     #
     # The issuer STRING does not change — tokens, redirects and what the browser
     # resolves are all as before. Nothing is mounted and nothing is pinned: the
     # gates do not read the mesh CA and do not depend on the mesh stack's data
     # folder. Dex still does, for the Local Account connector (auth stack).
-    #
-    # A gate logging `back-channel via the public issuer` registered with a
-    # registrar that did not send the field; restarting the gate re-registers.
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/mesh/mesh-console/gate-data:/data
-    # Not auth-registrar: it is in the auth stack now, and depends_on cannot name
-    # another project's service. Nothing is lost — the gate registers on first
+    # Not dex: it is in the auth stack, and depends_on cannot name another
+    # project's service. Nothing is lost — the gate discovers Dex on the first
     # login, not at start, and retries then.
     depends_on:
       - mesh-console-app

@@ -295,16 +295,18 @@ services:
   # NO OIDC_REQUIRED_GROUPS, unlike mesh-console: a non-admin account must reach
   # its own Account page. The admin-only routes answer 403 in the app.
   #
-  # NAMES ARE LOAD-BEARING: the registrar derives the gate's client_id from its
-  # container name, and the gate's APP_NAME (from its hostname) is the assertion
-  # audience — so the gate owns `auth-console` and the backend takes `-app`.
+  # NAMES ARE LOAD-BEARING: the gate's client is registered as
+  # client_name=auth-console (redirects only on that name's hosts, back-channel
+  # logout to http://auth-console/…), and the gate's APP_NAME (from its hostname) is
+  # the assertion audience — so the gate owns `auth-console` and the backend takes
+  # `-app`.
   #
   # AUTH_CONSOLE_ASSERTION_SECRET is minted into auth/.stack.env by
   # ensure-auth-stack.sh right before the deploy; deleting it re-mints it and
   # only logs everyone out of this console.
   # =============================================================================
   auth-console:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
+    image: ghcr.io/nsl-sh/appshield:5.0.0
     container_name: auth-console
     hostname: auth-console
     restart: unless-stopped
@@ -320,10 +322,20 @@ services:
     expose:
       - "80"
     environment:
-      OIDC_REGISTRAR_URL: "http://auth-registrar:9092"
-      # Fallback only — the registrar's own REDIRECT_HOST_SUFFIXES decides. Both come
-      # from the routing domains this stack's routes are rendered from (stacks/*/routes).
-      REDIRECT_HOST_SUFFIXES: "${REDIRECT_HOST_SUFFIXES:-${DOMAIN}}"
+      # STATIC OIDC (AppShield 5.0): a client of the box's Dex, of this gate's own.
+      # scripts/self-check/ensure-gate-clients.sh registers it over auth-registrar's
+      # RFC 7591 endpoint (library/oidc-gate.sh) and keeps its redirect URIs in step
+      # with the routing domains; the client lives in this stack's .stack.env. Until it exists the
+      # fallbacks keep the gate on "Sign-in is starting up" (a client Dex does not
+      # know), never on a password nobody has.
+      OIDC_ISSUER_URL: "https://auth.${DOMAIN}"
+      OIDC_CLIENT_ID: "${AUTH_CONSOLE_OIDC_CLIENT_ID:-auth-console}"
+      OIDC_CLIENT_SECRET: "${AUTH_CONSOLE_OIDC_CLIENT_SECRET:-unregistered}"
+      PUBLIC_URL: "${AUTH_CONSOLE_OIDC_PUBLIC_URL:-https://auth-console.${DOMAIN}}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Discovery, the code exchange and the JWKS fetch go container to container;
+      # the issuer string, the tokens and every URL the browser sees stay public.
+      OIDC_INTERNAL_ISSUER_URL: "http://dex:5556"
       BACKEND_HOST: "auth-console-app"
       BACKEND_PORT: "8080"
       LISTEN_PORT: "80"
@@ -334,16 +346,13 @@ services:
       IDENTITY_ASSERTION_SECRET: "${AUTH_CONSOLE_ASSERTION_SECRET}"
       # The only path that answers without a login: a liveness probe, no data.
       ALLOWED_PATHS: "api/health"
-    # The OIDC back-channel stays on the box with nothing configured here:
-    # auth-registrar hands the gate `internal_issuer_url` (http://dex:5556) and
-    # AppShield >= 3.1.0 sends its discovery, token and JWKS calls there. No
-    # extra_hosts pin, no SSL_CERT_DIR, no mesh CA mount — see the mesh-console
-    # gate in the mesh stack's docker-compose.yml.
+    # No extra_hosts pin, no SSL_CERT_DIR, no mesh CA mount: the back-channel is
+    # OIDC_INTERNAL_ISSUER_URL above — see the mesh-console gate in the mesh stack's
+    # docker-compose.yml.
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/auth/auth-console/gate-data:/data
     depends_on:
       - auth-console-app
-      - auth-registrar
     networks:
       pcs: null
 

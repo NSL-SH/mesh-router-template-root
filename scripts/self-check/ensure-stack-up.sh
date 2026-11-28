@@ -94,6 +94,11 @@ if [ -z "$(get_env_value MESH_CONSOLE_ASSERTION_SECRET)" ]; then
 fi
 
 # Every stack joins `pcs` as external; nothing creates it but this.
+# mesh-console's OIDC client (library/oidc-gate.sh), before the `up` so the gate
+# starts with it. No-op until the auth stack's registrar runs; on a fresh box
+# ensure-gate-clients.sh registers it later in the same self-check.
+register_platform_gate_before_deploy mesh-console "$ENV_FILE"
+
 ensure_pcs_network || FAILED=1
 
 cd "$APP_DIR"

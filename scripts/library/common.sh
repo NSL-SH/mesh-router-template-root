@@ -960,3 +960,46 @@ dex_wanted() {
         *) echo 1 ;;
     esac
 }
+
+# --- The platform gates' OIDC clients ---------------------------------------------
+#
+# mesh-console, auth-console and maison run AppShield in static mode, each with a
+# client of its own at the box's Dex, registered over auth-registrar's RFC 7591
+# endpoint (library/oidc-gate.sh). Each stack's ensure-script registers its gate
+# right before its deploy; self-check/ensure-gate-clients.sh catches up afterwards.
+MAISON_STACK_DIR="${DATA_ROOT:-/DATA}/AppData/maison"
+OIDC_GATE_ENV_MGR="$ENV_MGR"
+OIDC_GATE_TOKEN_FILE="$AUTH_STACK_ENV"
+# shellcheck disable=SC1091
+source "$_COMMON_DIR/oidc-gate.sh"
+
+# True when a registration can be attempted at all: the registrar runs and the
+# registration token exists. Quiet otherwise — a box mid-install, or one without the
+# auth stack, just keeps the gates on their fallback until it can.
+register_platform_gates_possible() {
+    [ "$(docker container inspect -f '{{.State.Running}}' auth-registrar 2>/dev/null || true)" = true ] \
+        && [ -n "$(get_stack_env_value OIDC_REGISTRATION_TOKEN "$AUTH_STACK_ENV" 2>/dev/null || true)" ]
+}
+
+# register_platform_gate <name> <state-env>
+#
+# Registers (or updates) <name>'s client from the box's routing domains, into
+# <state-env>. Same return codes as oidc_gate_register (0 ok, 2 no Dex yet, 1 failed);
+# sets OIDC_GATE_CHANGED. The origins follow render_routing_override: every routing
+# suffix, the dot name, and the bare domains when <name> is the root app.
+register_platform_gate() {
+    local name="$1" env="$2" origins root
+    root="$(get_env_value DEFAULT_SERVICE_HOST)"
+    origins="$(oidc_gate_origins "$name" "$(routing_host_suffixes)" "$(get_env_value DOMAIN)" \
+        "$(primary_form)" "${root:-maison}")"
+    oidc_gate_register "$env" "$(oidc_gate_prefix "$name")" "$name" "$origins"
+}
+
+# Before a stack's deploy: register its gate when the registrar is reachable, so the
+# deploy starts the gate with its client. Never fails the caller — the catch-up step
+# (ensure-gate-clients.sh) reports what is still missing.
+register_platform_gate_before_deploy() {
+    OIDC_GATE_CHANGED=0
+    register_platform_gates_possible || return 0
+    register_platform_gate "$1" "$2" || true
+}
