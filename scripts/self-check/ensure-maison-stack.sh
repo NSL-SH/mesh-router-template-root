@@ -131,6 +131,17 @@ chmod 600 "$APPENV_TMP"
 mv -f "$APPENV_TMP" "$MAISON_DIR/.env.app"
 echo "Wrote $MAISON_DIR/.env.app"
 
+# The gate's identity-assertion key, which maison-app verifies on every /api request
+# and /ws: `pcs` is shared with every store app, so the network proves nothing. Minted
+# into the stack's own .stack.env right before the deploy builds the stack's .env from
+# it, so the cycle that first brings it in starts both containers with it. Nothing to
+# back up: deleting it re-mints it, and logs nobody out.
+MAISON_STACK_ENV="$MAISON_DIR/.stack.env"
+if [ -z "$(get_stack_env_value MAISON_ASSERTION_SECRET "$MAISON_STACK_ENV" 2>/dev/null || true)" ]; then
+    stack_env_set MAISON_ASSERTION_SECRET "$(openssl rand -hex 32)" "$MAISON_STACK_ENV"
+    echo "Generated MAISON_ASSERTION_SECRET"
+fi
+
 DEPLOY_RC=0
 "$SCRIPTS_DIR/tools/deploy-stack.sh" maison "$MAISON_DIR" \
     "DOCKER_GID=$DOCKER_GID" \

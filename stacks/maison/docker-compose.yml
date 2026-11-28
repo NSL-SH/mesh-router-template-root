@@ -15,12 +15,21 @@
 # cache live here alongside the stack files, and deploy-stack.sh only ever writes
 # docker-compose.yml and .env, so it never disturbs that state.
 #
-# SECURITY: Maison has NO authentication of any kind (upstream non-goal) and it
-# mounts the Docker socket, so an exposed port is root on the host. It is never
-# published: the container only `expose`s 8080 on the internal `pcs` network, and the
-# ONLY route in is the AppShield gate below, the service of this stack's one route
+# SECURITY: Maison has NO login of its own (upstream non-goal) and it mounts the
+# Docker socket, so an exposed port is root on the host. It is never published: the
+# container only `expose`s 8080 on the internal `pcs` network, and the ONLY route in
+# is the AppShield gate below, the service of this stack's one route
 # (stacks/maison/routes).
 # Never add a `ports:` mapping to the maison service.
+#
+# `pcs` is shared with every store app, though, so "not published" is not enough:
+# any app container can reach maison-app:8080 directly. Maison therefore trusts only
+# the HS256 X-AppShield-Assertion the gate signs with MAISON_ASSERTION_SECRET, never
+# the network or plain Remote-User headers: with the key set, every /api route and
+# /ws answer 401 without a valid assertion. ensure-maison-stack.sh mints the key into
+# maison/.stack.env right before the deploy; deleting it re-mints it and logs nobody
+# out (the gate's sessions do not depend on it). The `maison` CLI is unaffected: it
+# uses the container's admin socket, not HTTP.
 #
 # Ported from Yundera/template-root (root/stacks/maison/docker-compose.yml). The
 # CasaDash rebrand handling is omitted — this template never shipped `casadash`.
@@ -105,6 +114,11 @@ services:
       # already shows. Bypassed requests still have every identity header stripped
       # (AppShield router.go), so this cannot be used to forge a user.
       ALLOWED_PATHS: "manifest.webmanifest,icons"
+      # Signs the identity assertion maison-app verifies (see the SECURITY note at
+      # the top). The audience is this gate's APP_NAME, its hostname: `maison`.
+      # Empty only on a run that predates the key, where the gate sends none and
+      # maison-app, with no key either, trusts the network as it used to.
+      IDENTITY_ASSERTION_SECRET: "${MAISON_ASSERTION_SECRET:-}"
     # The OIDC back-channel stays on the box with nothing configured here:
     # auth-registrar hands the gate `internal_issuer_url` (http://dex:5556) and
     # AppShield >= 3.1.0 sends its discovery, token and JWKS calls there. No
@@ -132,6 +146,17 @@ services:
     mem_limit: 512m
     environment:
       HTTP_ADDR: ":8080"
+
+      # The key the gate signs X-AppShield-Assertion with, and the audience it
+      # stamps (its hostname). Set, every /api request and /ws need a valid
+      # assertion — the gate becomes the only way in, even from a container on
+      # `pcs`. See the SECURITY note at the top.
+      #
+      # VERSION-COUPLED: enforced by a Maison image that reads
+      # IDENTITY_ASSERTION_SECRET (the release after 1.1.116). An older image
+      # ignores it and stays open to `pcs`.
+      IDENTITY_ASSERTION_SECRET: "${MAISON_ASSERTION_SECRET:-}"
+      IDENTITY_ASSERTION_AUDIENCE: "maison"
 
       # DATA_ROOT is mounted at the same path inside the container as on the host,
       # so the two are equal here. They may differ elsewhere (a dev box, Docker

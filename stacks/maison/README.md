@@ -4,6 +4,15 @@ The box's dashboard: the app grid and the app store, in a single Go binary that 
 the host Docker socket. It reads the CasaOS app-store format unchanged. Maison has **no
 authentication of its own**, so an AppShield gate in the same stack is the only way in.
 
+`pcs` is shared with every store app, so any app container can reach `maison-app:8080`
+directly. That is why "not published" is not enough on its own. The gate signs an
+`X-AppShield-Assertion` with `MAISON_ASSERTION_SECRET`, and Maison answers 401 to any
+`/api` request or `/ws` upgrade that lacks a valid one. Plain `Remote-User` headers
+prove nothing, and neither does a dashboard `Host`. The `maison` CLI is not affected
+(it uses the container's admin socket). Neither is the launch page Maison shows on a
+stopped app's host. This needs a Maison image that reads `IDENTITY_ASSERTION_SECRET`.
+An older one ignores the key and stays open to `pcs`.
+
 | Host | Serves |
 |---|---|
 | `maison-${DOMAIN}` | The gate, then the dashboard |
@@ -51,11 +60,12 @@ TZ             /etc/timezone or /etc/localtime        → passed to deploy-stack
 .env.app       mesh .env (DOMAIN, PUBLIC_IP*, EMAIL, IP_ZONE),
                + OIDC_REGISTRAR_URL (mesh .env, else the auth stack's auth-registrar)
                                                       → maison/.env.app   (tmp + mv, 0600)
+MAISON_ASSERTION_SECRET   openssl rand -hex 32, once  → maison/.stack.env (0600)
 tools/deploy-stack.sh maison … DOCKER_GID=… TZ=…:
   stacks/maison/docker-compose.yml → maison/docker-compose.yml
   stacks/maison/icon.png           → maison/.icon.png
   stacks/maison/README.md          → maison/README.md
-  mesh .env, filtered to the compose's keys, + the two keys → maison/.env
+  mesh .env + maison/.stack.env, filtered to the compose's keys, + the two keys → maison/.env
   pull → evict name squatters → up
 ```
 
