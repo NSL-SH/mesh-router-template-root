@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Guard stack tile icon: a crenellated rampart with a gate — the box's IP bans on the
+     direct path (CrowdSec + mesh-router-guard). Not a shield: that is the auth tile.
+     Without this file Maison rendered the tile as the title's initial, a "G".
+
+     Deployed to ${DATA_ROOT}/AppData/guard/.icon.svg by tools/deploy-stack.sh, like the
+     maison, auth and terminal icons. Plate: 720x720, white with an #e3edf5 hairline and
+     rx=160, the same plate as the other platform tiles, so the System grid reads as one
+     family. Drawn to stay legible at 64px, the size Maison renders in the grid. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 720">
+  <defs>
+    <linearGradient id="guard-wall" x1="0" y1="190" x2="0" y2="570" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2cc4a8"/>
+      <stop offset="1" stop-color="#0d7f74"/>
+    </linearGradient>
+    <clipPath id="guard-clip">
+      <path d="M150 198 C150 194 153 190 157 190 L203 190 C207 190 210 194 210 198 L210 260 L240 260 L240 198 C240 194 243 190 247 190 L293 190 C297 190 300 194 300 198 L300 260 L330 260 L330 198 C330 194 333 190 337 190 L383 190 C387 190 390 194 390 198 L390 260 L420 260 L420 198 C420 194 423 190 427 190 L473 190 C477 190 480 194 480 198 L480 260 L510 260 L510 198 C510 194 513 190 517 190 L563 190 C567 190 570 194 570 198 L570 550 C570 561 561 570 550 570 L170 570 C159 570 150 561 150 550 Z"/>
+    </clipPath>
+  </defs>
+  <rect x="4" y="4" width="712" height="712" rx="160" fill="#ffffff" stroke="#e3edf5" stroke-width="8"/>
+  <!-- Wall with five merlons; rounded at the foot. -->
+  <path fill="url(#guard-wall)" d="M150 198 C150 194 153 190 157 190 L203 190 C207 190 210 194 210 198 L210 260 L240 260 L240 198 C240 194 243 190 247 190 L293 190 C297 190 300 194 300 198 L300 260 L330 260 L330 198 C330 194 333 190 337 190 L383 190 C387 190 390 194 390 198 L390 260 L420 260 L420 198 C420 194 423 190 427 190 L473 190 C477 190 480 194 480 198 L480 260 L510 260 L510 198 C510 194 513 190 517 190 L563 190 C567 190 570 194 570 198 L570 550 C570 561 561 570 550 570 L170 570 C159 570 150 561 150 550 Z"/>
+  <!-- Light on the right half, as on the auth shield. -->
+  <rect x="360" y="190" width="210" height="380" fill="#ffffff" fill-opacity="0.14" clip-path="url(#guard-clip)"/>
+  <!-- Brick joints. -->
+  <g stroke="#ffffff" stroke-opacity="0.28" stroke-width="10" stroke-linecap="round">
+    <line x1="150" y1="330" x2="570" y2="330"/>
+    <line x1="150" y1="400" x2="570" y2="400"/>
+    <line x1="255" y1="260" x2="255" y2="330"/>
+    <line x1="465" y1="260" x2="465" y2="330"/>
+    <line x1="290" y1="330" x2="290" y2="400"/>
+    <line x1="430" y1="330" x2="430" y2="400"/>
+  </g>
+  <!-- Closed gate. -->
+  <path fill="#ffffff" d="M298 570 L298 492 A62 62 0 0 1 422 492 L422 570 Z"/>
+  <line x1="360" y1="438" x2="360" y2="570" stroke="#0d7f74" stroke-width="10"/>
+</svg>
