@@ -158,10 +158,12 @@ checklist. The same self-check then runs nightly via cron. Windows (`--windows`)
 it entirely — the stack works but stays manual-update.
 
 A first install then waits for `https://${DOMAIN}` and a dot name (`https://maison.${DOMAIN}`) to
-serve a browser-trusted certificate, asked through a gateway, before it prints the URL: a new
-domain's dot names are only covered once the backend sees the zone delegated (minutes). Up to
-`MESH_INSTALL_HTTPS_WAIT` seconds (environment, default 600; `0` checks once); an update checks
-once, and an operator-managed box (`MESH_UPDATES_MANAGED_BY`) or `--local` install skips it.
+serve a browser-trusted certificate through **every** gateway the backend names (`gatewayIps`)
+before it prints the URL: DNS answers a new box's names with all of them, and a new domain's dot
+names are covered once each gateway holds the user's fallback `*.${DOMAIN}` (ordered when the
+domain was assigned, backend 2.0.72: usually a minute or two). Up to `MESH_INSTALL_HTTPS_WAIT`
+seconds (environment, default 1200; `0` checks once); an update checks once, and an
+operator-managed box (`MESH_UPDATES_MANAGED_BY`) or `--local` install skips it.
 
 ### Manual update (`install.sh` with no arguments)
 

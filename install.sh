@@ -879,19 +879,20 @@ fi
 # Wait for the box's names to serve a browser-trusted certificate publicly.
 #
 # The self-check proves the box serves, not that a browser accepts it. A new box's
-# dot names (<app>.${DOMAIN}, where Maison's tiles open) have no trusted certificate
-# until the backend sees the zone delegated and a gateway holds the box's fallback
-# certificate, or the box its own: minutes after the first route registration. Handing
-# out the URL before that sends the owner to a certificate error.
+# dot names (<app>.${DOMAIN}, where Maison's tiles open: the primary form; dash names
+# are legacy) have no trusted certificate until every gateway holds the user's fallback
+# *.${DOMAIN} (ordered when the domain was assigned, backend 2.0.72) or the box its
+# own. Handing out the URL before that sends the owner to a certificate error.
 #
-# Asked through a gateway (the backend's gatewayIps) rather than plain DNS: a box only
-# gets a direct answer once the backend has verified its own certificate, and a home
-# box behind NAT may not reach its own public address (no hairpin). Plain DNS when the
-# backend names no gateway.
+# Asked through EVERY gateway (the backend's gatewayIps), not plain DNS: DNS answers a
+# new box's names with all of them, so one gateway still without the certificate is a
+# certificate error for part of the visits; and a home box behind NAT may not reach its
+# own public address (no hairpin). Plain DNS when the backend names no gateway.
 #
 # A first install or identity change waits up to MESH_INSTALL_HTTPS_WAIT seconds
-# (default 600; 0 = check once); an update checks once. Skipped for an
-# operator-managed box (its operator provisions on its own schedule) and --local.
+# (default 1200; 0 = check once); an update checks once. Skipped for an
+# operator-managed box (its operator provisions on its own schedule, and checks the
+# same before its own handover) and --local.
 # ---------------------------------------------------------------------------
 HTTPS_READY=""
 https_trusted() {
@@ -905,34 +906,53 @@ if [[ "$SELF_CHECK_RC" -eq 0 && -z "$LOCAL_COMPOSE" \
       && -z "$(grep -m1 -E '^MESH_UPDATES_MANAGED_BY=.' "$ENV_FILE" 2>/dev/null)" ]]; then
   _wait=0
   if [[ -z "$PREV_PROVIDER_STR$PREV_DOMAIN" || "$IDENTITY_CHANGED" == true ]]; then
-    _wait="${MESH_INSTALL_HTTPS_WAIT:-600}"
-    [[ "$_wait" =~ ^[0-9]+$ ]] || _wait=600
+    _wait="${MESH_INSTALL_HTTPS_WAIT:-1200}"
+    [[ "$_wait" =~ ^[0-9]+$ ]] || _wait=1200
   fi
-  _gw="$(curl -s --max-time 10 "${PROVIDER_STR%%,*}/router/api/version" 2>/dev/null \
-    | grep -o '"gatewayIps":\["[0-9.]*' | grep -o '[0-9.]*$')" || _gw=""
-  _hosts=("$DOMAIN")
-  [[ "$(grep -m1 -E '^PRIMARY_FORM_ACTIVE=' "$ENV_FILE" 2>/dev/null | cut -d= -f2-)" == dash ]] \
-    || _hosts+=("maison.$DOMAIN")
+  # every address DNS answers for this user (backend 2.0.72 /resolve/v2 dns.answerIps),
+  # else every gateway the backend names, else plain DNS (""); asked again each round.
+  # A direct answer (the box's own trusted certificate) is checked through the gateways,
+  # which pass it through: the box may not reach its own public address (no hairpin).
+  https_targets() {
+    local _base="${PROVIDER_STR%%,*}/router/api" _ips _r
+    _r="$(curl -s --max-time 10 "${_base}/resolve/v2/${DOMAIN%%.*}" 2>/dev/null || true)"
+    _ips=""
+    grep -q '"answer":"direct"' <<<"$_r" \
+      || _ips="$(grep -o '"answerIps":\[[^]]*\]' <<<"$_r" | grep -oE '[0-9]+(\.[0-9]+){3}' || true)"
+    [[ -n "$_ips" ]] || _ips="$(curl -s --max-time 10 "${_base}/version" 2>/dev/null \
+      | grep -o '"gatewayIps":\[[^]]*\]' | grep -oE '[0-9]+(\.[0-9]+){3}' || true)"
+    echo $_ips
+  }
+  # the apex (the gateways' *.<zone>) and a dot name (the user's fallback *.${DOMAIN})
+  _hosts=("$DOMAIN" "maison.$DOMAIN")
   _deadline=$(( $(date +%s) + _wait ))
   _said=false
   HTTPS_READY=false
   while :; do
-    _ok=true
-    for _h in "${_hosts[@]}"; do https_trusted "$_h" "$_gw" || { _ok=false; break; }; done
-    if [[ "$_ok" == true ]]; then HTTPS_READY=true; break; fi
+    _gws=($(https_targets))
+    (( ${#_gws[@]} )) || _gws=("")
+    _good=0
+    for _g in "${_gws[@]}"; do
+      _ok=true
+      for _h in "${_hosts[@]}"; do https_trusted "$_h" "$_g" || { _ok=false; break; }; done
+      [[ "$_ok" == true ]] && _good=$(( _good + 1 ))
+    done
+    if (( _good == ${#_gws[@]} )); then HTTPS_READY=true; break; fi
     (( $(date +%s) < _deadline )) || break
     if [[ "$_said" == false ]]; then
       echo ""
-      echo "[..] Waiting for https://${_hosts[-1]} to serve a trusted certificate"
-      echo "     (a new domain takes a few minutes; up to $(( (_wait + 59) / 60 )) min)..."
+      echo "[..] Waiting for https://maison.${DOMAIN} to serve a trusted certificate through"
+      echo "     every gateway (a new domain takes a minute or two; up to $(( (_wait + 59) / 60 )) min)..."
       _said=true
     fi
-    sleep 15
+    sleep 10
   done
   if [[ "$_said" == true ]]; then
-    [[ "$HTTPS_READY" == true ]] && echo "[OK] Certificates trusted" || echo "[!!] Not trusted yet"
+    [[ "$HTTPS_READY" == true ]] && echo "[OK] Certificates trusted" \
+      || echo "[!!] Not trusted yet (${_good}/${#_gws[@]} gateways)"
   fi
-  unset _wait _gw _hosts _deadline _said _ok _h
+  unset _wait _gws _g _good _hosts _deadline _said _ok _h
+  unset -f https_targets
 fi
 
 echo ""
@@ -942,10 +962,11 @@ if [[ "$SELF_CHECK_RC" -eq 0 ]]; then
   echo "  Install: ${APP_DIR}"
   echo ""
   if [[ "$HTTPS_READY" == false ]]; then
-    echo "[!!] This server's addresses do not serve a trusted certificate yet. A new"
-    echo "     domain usually gets one within minutes; until then your browser may show"
-    echo "     a certificate warning on https://<app>.${DOMAIN}. The same apps answer"
-    echo "     on https://<app>-${DOMAIN} meanwhile (e.g. https://maison-${DOMAIN})."
+    echo "[!!] HTTPS IS NOT READY: https://maison.${DOMAIN} does not serve a trusted"
+    echo "     certificate through every gateway yet, so your browser may show a"
+    echo "     certificate warning. This normally takes a minute or two; if it lasts,"
+    echo "     report it. Check again with:"
+    echo "       curl -sS -o /dev/null -w '%{http_code}\\n' https://maison.${DOMAIN}/"
     echo ""
   fi
   if [[ "$CLAIMED_NOW" == true ]]; then
