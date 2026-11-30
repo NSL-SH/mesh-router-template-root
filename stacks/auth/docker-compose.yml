@@ -177,24 +177,22 @@ services:
           - local-auth-${DOMAIN}
 
   # =============================================================================
-  # AUTH-REGISTRAR - OIDC client self-registration for PCS apps
-  # Sidecars (e.g. the AppShield gate in the maison stack) POST their redirect
-  # URIs to http://auth-registrar:9092/register on first login and get back
-  # {client_id, client_secret, issuer_url}. Caller identity is derived from the
-  # source IP via PTR lookup on the pcs network — client_id is never accepted as
-  # input. Intentionally NOT publicly routable. In Dex mode it calls Dex's gRPC
-  # CreateClient.
+  # AUTH-REGISTRAR - OIDC client registration (RFC 7591/7592) in front of Dex
+  # Maison registers a client for each app that declares `x-compose-app.oidc`
+  # (native-OIDC apps and AppShield 5 gates alike) and writes OIDC_ISSUER_URL /
+  # OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into that app's .env; the template's own
+  # gates register the same way (scripts/library/oidc-gate.sh). Every redirect URI
+  # must be on the named app's own hosts (the suffixes below).
   #
-  # STATELESS: the registrar's client-secret cache lives inside the container
-  # (DEX_CLIENTS_DIR=/tmp/dex-clients) and is deliberately NOT persisted. Within a
-  # container lifetime the cache makes re-registration idempotent (same secret);
-  # after a restart it is empty and the registrar transparently rotates each
-  # client's secret on its next /register. Apps re-register on every login, so
-  # this is invisible.
+  # Reachable ONLY on oidc-registration (Maison and the gate scripts' one-shot
+  # curl), never on `pcs` where the apps are: the endpoint mints clients. mesh-auth
+  # 2.0 removed the PTR-attested POST /register on :9092 that AppShield 4.x gates
+  # called themselves, with its in-container secret cache and internal_issuer_url.
+  # STATELESS: a client's registration access token is derived from
+  # REGISTRATION_TOKEN, and the caller keeps the secret.
   # =============================================================================
   auth-registrar:
-    # >= 1.2.0 for the RFC 7591/7592 endpoint (REGISTRATION_TOKEN below).
-    image: ghcr.io/nsl-sh/mesh-auth:1.2.0
+    image: ghcr.io/nsl-sh/mesh-auth:2.0.0
     container_name: auth-registrar
     hostname: auth-registrar
     cpu_shares: 40
@@ -202,22 +200,12 @@ services:
     logging: *logging
     environment:
       # The dot form, exactly as Dex's own `issuer:` (dex.config.yaml.tmpl): it is
-      # the `iss` of every token, so the two must match. auth-${DOMAIN} still routes.
+      # the `iss` of every token, so the two must match. Echoed as `issuer_url`.
       ISSUER_URL: https://auth.${DOMAIN}
-      # The same issuer as reached from inside the box: Dex's own listener on
-      # `pcs`, the one Caddy proxies auth.${DOMAIN} to. Returned from /register as
-      # `internal_issuer_url`; an AppShield >= 3.1.0 gate sends its discovery,
-      # code exchange and key fetch there instead of resolving the public
-      # hostname. The issuer above stays the identity. `dex` and not the dex-grpc
-      # alias: gates are on `pcs` only, and the web listener binds 0.0.0.0.
-      INTERNAL_ISSUER_URL: http://dex:5556
-      REGISTRAR_BACKEND: dex
       # Dex gRPC is reachable only on the isolated dex-internal net, via the
       # network-scoped `dex-grpc` alias declared on the dex service (no fixed
       # address needed — the registrar dials the alias).
       DEX_GRPC_ADDR: dex-grpc:5557
-      # ephemeral in-container cache (NOT persisted) — see note above
-      DEX_CLIENTS_DIR: /tmp/dex-clients
       # Allowed redirect-URI host suffixes (comma-separated). An app's permitted
       # hosts are <app>-<suffix> for each; the registrar verifies every requested
       # callback against this exact set. The .env value is derived from the box's
@@ -227,7 +215,7 @@ services:
       # Apps are also reached as <app>.${DOMAIN} (the dot form, see routing_domains):
       # their callbacks there are accepted too.
       REDIRECT_DOT_SUFFIXES: "${DOMAIN}"
-      # The one app allowed to register callbacks on the BARE suffixes
+      # The one app whose client also gets callbacks on the BARE suffixes
       # (${DOMAIN} itself, not just <app>-${DOMAIN}) — i.e. whoever the root
       # domain reverse-proxies to in the Caddyfile.
       #
@@ -246,39 +234,30 @@ services:
       # and falls back to "nobody owns the bare hosts" rather than guessing —
       # check the `root app:` line in `docker logs auth-registrar` if a login on
       # the bare domain still lands on <app>-${DOMAIN}.
-      #
-      # Needs mesh-auth >= 1.1.4; older images ignore this and apps keep the
-      # pre-existing bounce-to-<app>-${DOMAIN} behaviour.
       ROOT_CLIENT_ID: "${DEFAULT_SERVICE_HOST:-maison}"
       # Where an owner finishes setting the box up. While Dex is absent (no
-      # connector yet — see dex_wanted in scripts/library/common.sh) /register
-      # answers 503 login_unavailable with this URL, and every AppShield gate
-      # (>= 3.2.0) shows a "finish setup" link on its sign-in-unavailable page.
-      # Empty on a stock box: install.sh claims the account, so there is nothing
-      # to finish in a browser. Needs mesh-auth >= 1.1.8.
+      # connector yet — see dex_wanted in scripts/library/common.sh) a registration
+      # answers 503 with this URL. Empty on a stock box: install.sh claims the
+      # account, so there is nothing to finish in a browser.
       SETUP_URL: "${SETUP_URL:-}"
-      # RFC 7591/7592 client registration (mesh-auth >= 1.2.0), for Maison: it
-      # registers a client for each app that declares `x-compose-app.oidc` and
-      # writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into that app's
-      # .env. Minted by ensure-auth-stack.sh into auth/.stack.env;
-      # ensure-maison-stack.sh hands the same value to Maison as a managed secret.
-      # Empty = no endpoint.
+      # The bearer token of the registration endpoint (required: mesh-auth 2.0
+      # refuses to start without it). Minted by ensure-auth-stack.sh into
+      # auth/.stack.env before this stack comes up; ensure-maison-stack.sh hands the
+      # same value to Maison as a managed secret.
       REGISTRATION_TOKEN: "${OIDC_REGISTRATION_TOKEN:-}"
       # Bound to the network-scoped alias below, so the endpoint exists only on
       # oidc-registration (Maison), never on `pcs` (the apps): the dex-grpc trick.
       DCR_LISTEN: auth-registrar-dcr:9093
     expose:
-      - "9092"
       - "9093"   # DCR, on oidc-registration only
     networks:
-      pcs: null            # /register from app sidecars + PTR attestation
       dex-internal: null   # gRPC to Dex
-      oidc-registration:   # DCR from Maison
+      oidc-registration:   # DCR from Maison and the gate scripts
         aliases:
           - auth-registrar-dcr
     # NO depends_on: dex. Dex is absent while it has no connector (dex_wanted), and
     # a depends_on would make every `up` of this stack start it again. The
-    # registrar dials Dex lazily and answers 503 login_unavailable while it is gone.
+    # registrar dials Dex lazily and answers 503 while it is gone.
 
   # =============================================================================
   # AUTH-CONSOLE — this stack's web UI (NSL-SH/auth-console): Account (the local

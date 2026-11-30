@@ -2,7 +2,7 @@
 
 The box's identity layer. Every app on the box logs in through it: **Dex** is the OIDC
 broker apps talk to, **Authelia** holds the local account behind Dex, and
-**auth-registrar** lets each app register itself as an OIDC client. **auth-console** is
+**auth-registrar** registers each app's OIDC client in Dex (RFC 7591). **auth-console** is
 the stack's web UI.
 
 | Host | Serves |
@@ -22,7 +22,7 @@ there on every deploy.
 |---|---|---|---|
 | `dex` | `dexidp/dex:v2.46.0` **by digest** | `pcs`, `dex-internal` | OIDC broker. Web on `5556`, client-management gRPC on `5557` |
 | `authelia` | `authelia/authelia:4.39.x` | `pcs` | Local credential store, Dex's only built-in connector |
-| `auth-registrar` | `mesh-auth` | `pcs`, `dex-internal`, `oidc-registration` | `POST /register` (gates, on `pcs`) and RFC 7591 `/oidc/register` (Maison, on `oidc-registration`) → the app's client in Dex over gRPC |
+| `auth-registrar` | `mesh-auth` | `dex-internal`, `oidc-registration` | RFC 7591 `/oidc/register` (Maison and the gate scripts, on `oidc-registration`) → the app's client in Dex over gRPC |
 | `auth-console` | `appshield` | `pcs` | AppShield gate, the only public route to the console |
 | `auth-console-app` | `auth-console` | `pcs` | Console backend. Holds the Docker socket |
 
@@ -141,8 +141,8 @@ there is no Local Account connector yet. In that state:
 
 - `ensure-dex.sh` records `0` in `connector-count`, and the `dex` container is
   **absent**. That is expected, not a crash.
-- auth-registrar answers `503 login_unavailable` (with `SETUP_URL` when it is set), and
-  every gate shows "sign-in unavailable".
+- auth-registrar answers registrations with `503` (with `SETUP_URL` when it is set),
+  and every gate shows "sign-in unavailable".
 - To leave this state, claim the account:
   `scripts/tools/authelia-user-manager.sh claim <user>`. It runs
   `ensure-authelia.sh --connector-only` and then `ensure-dex.sh`, which writes the
@@ -150,9 +150,10 @@ there is no Local Account connector yet. In that state:
 
 ## How an app logs in
 
-There are two paths, depending on who registers the app's OIDC client.
+Every app's OIDC client is registered for it, over the registrar's RFC 7591 endpoint: by
+Maison for store apps, by the template's scripts for the platform's own gates.
 
-### An app with its own OIDC support (Immich, …): Maison registers it
+### A store app, native OIDC (Immich, …) or behind an AppShield 5 gate: Maison registers it
 
 1. The listing declares `x-compose-app.oidc` (its callback paths). On install and on every
    start, Maison sends RFC 7591 `POST http://auth-registrar-dcr:9093/oidc/register` with
@@ -160,34 +161,34 @@ There are two paths, depending on who registers the app's OIDC client.
    (`APP_URLS`). It authenticates with `OIDC_REGISTRATION_TOKEN` (minted into
    `auth/.stack.env` by `ensure-auth-stack.sh`, handed to Maison as the managed `oidc`
    setting by `ensure-maison-stack.sh`).
-2. The registrar checks every URI against the same host rules as below, creates the client
-   in Dex, and answers RFC 7591 metadata with the secret. A later route change is an
-   RFC 7592 `PUT`; an uninstall a `DELETE`.
+2. The registrar checks every URI against the app's own hosts: `<name>-<suffix>` for each
+   suffix in `REDIRECT_HOST_SUFFIXES`, `<name>.${DOMAIN}`, and the bare `${DOMAIN}` only
+   for `ROOT_CLIENT_ID` (= `DEFAULT_SERVICE_HOST`). It creates the client in Dex and
+   answers RFC 7591 metadata with the secret. A later route change is an RFC 7592 `PUT`;
+   an uninstall a `DELETE`.
 3. Maison writes `OIDC_ISSUER_URL` (`https://auth.${DOMAIN}`), `OIDC_CLIENT_ID` and
    `OIDC_CLIENT_SECRET` into the app's `.env`, and the listing maps them to the app's own
-   settings. The app talks to Dex as any OIDC client would; `auth.${DOMAIN}` resolves to
-   this box and carries the zone's public wildcard, so its server-side calls stay here.
+   settings (an AppShield gate passes them through). The app talks to Dex as any OIDC
+   client would; `auth.${DOMAIN}` resolves to this box and carries the zone's public
+   wildcard, so its server-side calls stay here. A gate also gets
+   `OIDC_INTERNAL_ISSUER_URL=http://dex:5556` from its listing, for discovery, the token
+   exchange and JWKS.
 
-That endpoint exists only on the `oidc-registration` network (Maison and the registrar,
-created by `ensure_oidc_registration_network`), not on `pcs` where the apps are.
+That endpoint exists only on the `oidc-registration` network (Maison, the registrar and
+the gate scripts' one-shot curl, created by `ensure_oidc_registration_network`), not on
+`pcs` where the apps are.
 
-### An AppShield gate: it registers itself
+### The platform's gates (maison, mesh-console, auth-console, …): the template registers them
 
-1. The app's AppShield gate (container `foo`) calls `POST http://auth-registrar:9092/register`.
-2. The registrar identifies the caller **by PTR lookup of its source IP on `pcs`**, so
-   it never trusts a name sent in the request. It checks every redirect URI against
-   `<name>-<suffix>` for each suffix in `REDIRECT_HOST_SUFFIXES`. Only
-   `ROOT_CLIENT_ID` (= `DEFAULT_SERVICE_HOST`) may use the bare `${DOMAIN}`.
-3. The registrar calls `CreateClient` on Dex over gRPC and returns
-   `{client_id, client_secret, issuer_url, internal_issuer_url}`.
-4. The browser goes to `auth.${DOMAIN}`. Dex shows the connector chooser and sends the
-   user on to Authelia (or another connector), then back.
-5. The gate uses `internal_issuer_url` (`http://dex:5556`) for discovery, the token
-   exchange and JWKS, so those calls stay on the box. The issuer string, and every URL
-   the browser sees, is still `https://auth.${DOMAIN}`.
+Each stack's ensure-script registers its gate's client right before its deploy
+(`scripts/library/oidc-gate.sh`, the same endpoint and rules) and keeps it in that stack's
+`.stack.env`; `ensure-gate-clients.sh` catches up afterwards. The browser goes to
+`auth.${DOMAIN}`, Dex shows the connector chooser and sends the user on to Authelia (or
+another connector), then back.
 
-The registrar keeps no state. Its secret cache is in `/tmp`, so a restart rotates each
-client's secret on that client's next `/register`, and nobody notices.
+The registrar keeps no state: the caller keeps each secret, and a client's registration
+access token is derived from `OIDC_REGISTRATION_TOKEN`. mesh-auth 2.0 removed the
+PTR-attested `POST /register` on `:9092` that AppShield 4.x gates called themselves.
 
 Dex reaches **Authelia** the same way: `extra_hosts` points `local-auth-${DOMAIN}` at
 the host, where this box's Caddy terminates TLS with the mesh certificate. Dex trusts
@@ -245,7 +246,7 @@ sudo bash /DATA/AppData/mesh/scripts/self-check/ensure-auth-stack.sh # redeploy 
 curl -s https://auth-<domain>/.well-known/openid-configuration | jq .
 cat /DATA/AppData/auth/dex/connector-count
 docker logs dex | head          # startup errors name the failing connector
-docker logs auth-registrar      # `root app:` line, /register decisions
+docker logs auth-registrar      # `root app:` line, registration decisions
 ```
 
 ## Known traps
@@ -257,7 +258,8 @@ docker logs auth-registrar      # `root app:` line, /register decisions
 | Dex fails with `login.html … not a directory` | `compose up` ran before the frontend existed, so Docker created a directory. `provision-dex-frontend.sh` fixes it |
 | Authelia: "encryption key does not appear to be valid" | The image is older than `db.sqlite`. Raise the pin; never lower it |
 | Dex "Address already in use" on gRPC | A fixed IP was reintroduced on `dex-internal`. Use the alias |
-| Gate logs `back-channel via the public issuer` | It registered with a registrar that didn't send `internal_issuer_url`. Restart the gate |
+| Gate logs `back-channel via the public issuer` | Its compose lacks `OIDC_INTERNAL_ISSUER_URL: http://dex:5556` |
+| A 4.x gate stays on "sign-in unavailable" | AppShield 4.x registrar mode is gone (mesh-auth 2.0). Update the app to its AppShield 5 listing |
 | Login on the bare domain bounces to `<app>-${DOMAIN}` | `ROOT_CLIENT_ID` was rejected; check the registrar's `root app:` log line |
 | Logout leaves apps logged in | Dex image without session/logout support, or `DEX_SESSIONS_ENABLED` missing |
 

@@ -30,11 +30,10 @@ there on every deploy.
 | `maison` | `appshield` | `pcs` | AppShield gate. The service of the stack's route (`routes`), listens on `80`, runs as root |
 | `maison-app` | `maison` | `pcs` | The dashboard on `8080`. Holds the Docker socket, `${DATA_ROOT}` (rshared) and the host's `/proc` read-only |
 
-**The names matter.** auth-registrar derives the gate's `client_id` from the caller's
-container name, through a PTR lookup on `pcs`, and only allows redirect URIs under
-`<client_id>-<suffix>`. The gate therefore has to be called `maison`, which leaves the
-`-app` suffix for the backend. If the gate were called `maison-gate`, its callbacks
-would go to an unrouted host.
+**The names matter.** The gate's client is registered as `client_name=maison`, and
+auth-registrar only allows redirect URIs under that name's hosts (`maison-<suffix>`,
+`maison.${DOMAIN}`) and back-channel logout to `http://maison/…`. The gate therefore has
+to be called `maison`, which leaves the `-app` suffix for the backend.
 
 Pin rules, explained in full in `docker-compose.yml`:
 
@@ -58,7 +57,8 @@ Pin rules, explained in full in `docker-compose.yml`:
 DOCKER_GID     stat -c %g /var/run/docker.sock        → passed to deploy-stack.sh
 TZ             /etc/timezone or /etc/localtime        → passed to deploy-stack.sh
 .env.app       mesh .env (DOMAIN, PUBLIC_IP*, EMAIL, IP_ZONE),
-               + OIDC_REGISTRAR_URL (mesh .env, else the auth stack's auth-registrar)
+               + OIDC_ISSUER_URL / _CLIENT_ID / _CLIENT_SECRET (mesh .env, bring-your-own
+                 provider only; empty on a box that runs its own login)
                                                       → maison/.env.app   (tmp + mv, 0600)
 MAISON_ASSERTION_SECRET   openssl rand -hex 32, once  → maison/.stack.env (0600)
 tools/deploy-stack.sh maison … DOCKER_GID=… TZ=…:
@@ -123,12 +123,11 @@ field in preference to `x-casaos`:
 
 ## How a login works
 
-The gate registers itself with `http://auth-registrar:9092` on the first login, so no
-client id or secret is injected. The registrar returns `internal_issuer_url`
-(`http://dex:5556`), and the gate (AppShield 3.1.0 or later) uses it for discovery, the
-token exchange and JWKS, so those calls stay on `pcs`. The browser still sees
-`https://auth-${DOMAIN}`. While Dex is absent (an unclaimed box), the gate shows its
-"sign-in unavailable" page.
+The gate is a static OIDC client (AppShield 5): `ensure-maison-stack.sh` registers its
+client over auth-registrar's RFC 7591 endpoint before the deploy and keeps it in this
+stack's `.stack.env`. Its `OIDC_INTERNAL_ISSUER_URL` (`http://dex:5556`) keeps discovery,
+the token exchange and JWKS on `pcs`; the browser still sees `https://auth.${DOMAIN}`.
+While Dex is absent (an unclaimed box), the gate shows its "sign-in unavailable" page.
 
 Because the gate also serves the bare `${DOMAIN}`, which `REDIRECT_HOST_SUFFIXES`
 cannot express, the registrar decides those callbacks (`ROOT_CLIENT_ID` in the auth
@@ -156,8 +155,8 @@ directory root-owned, and a non-root gate fails to persist sessions without sayi
 
 ## What it needs from the other stacks
 
-- **auth** — `auth-registrar` and `dex`, by name on `pcs`. This is why it deploys after
-  `ensure-auth-stack.sh`.
+- **auth** — `auth-registrar` (on `oidc-registration`) for the gate's client, and `dex`
+  by name on `pcs`. This is why it deploys after `ensure-auth-stack.sh`.
 - **mesh** — `mesh-router-caddy` routes `maison-*` and the bare domain. `smtp` is
   Maison's relay for backup-health and install mails (`SMTP_HOST=smtp`, no TLS, no
   auth). With no `SMTP_HOST`, nothing is sent.
