@@ -67,12 +67,20 @@ LOCAL_ADMIN="$(grep -E '^LOCAL_ADMIN_USER=' "$MESH_ROOT/.env" | head -1 | cut -d
 
 mkdir -p "$AUTH_DIR" "$CONNECTORS_D"
 
+# Dex's issuer host. The connector's callback MUST be on it: Dex refuses a
+# callback on any other host ("expected callback URL ... did not match the URL in
+# the config", a 500 on /auth/demo). The issuer is auth.${DOMAIN} since e2cbf34;
+# read the separator off the rendered config rather than hardcoding either form.
+DEX_SEP='.'
+grep -qE '^issuer:[[:space:]]*https://auth-' /DATA/AppData/auth/dex/config.yaml 2>/dev/null && DEX_SEP='-'
+DEX_HOST="auth${DEX_SEP}${DOMAIN}"
+
 # Probe a DEX-ONLY endpoint. /healthz is useless here: when Dex is down its
-# caddy-docker-proxy labels vanish with it and auth-$DOMAIN falls through to the
+# caddy-docker-proxy labels vanish with it and the auth host falls through to the
 # default service host (the Maison AppShield gate), which answers /healthz with
 # 200 OK — a false positive that once shipped a demo box with no login at all.
 dex_serving() {
-  curl -fsS --max-time 5 "https://auth-${DOMAIN}/.well-known/openid-configuration" 2>/dev/null | grep -q '"issuer"'
+  curl -fsS --max-time 5 "https://${DEX_HOST}/.well-known/openid-configuration" 2>/dev/null | grep -q '"issuer"'
 }
 
 render_dex_and_verify() {
@@ -201,7 +209,8 @@ fi
 
 # --- 3. the Dex connector ----------------------------------------------------
 # ${DOMAIN} is left UNEXPANDED on purpose: ensure-dex.sh substitutes it on every
-# render, so the drop-in survives a domain change. The id must not collide with
+# render, so the drop-in survives a domain change. @DEX_SEP@ is filled in right
+# after, from the issuer read above. The id must not collide with
 # `authelia` — Dex refuses to start on a duplicate connector id.
 # The mock returns its claims in the id_token rather than from a userinfo
 # endpoint, so getUserInfo stays off and insecureEnableGroups is what lets the
@@ -214,7 +223,7 @@ cat > "$DROPIN" <<'CONNECTOR'
       issuer: https://demo-auth-${DOMAIN}/default
       clientID: dex
       clientSecret: "demo-open-entry"
-      redirectURI: https://auth-${DOMAIN}/callback
+      redirectURI: https://auth@DEX_SEP@${DOMAIN}/callback
       userNameKey: preferred_username
       insecureEnableGroups: true
       insecureSkipEmailVerified: true
@@ -224,6 +233,7 @@ cat > "$DROPIN" <<'CONNECTOR'
         - email
         - groups
 CONNECTOR
+sed -i "s/@DEX_SEP@/${DEX_SEP}/" "$DROPIN"
 chown 1001:1001 "$DROPIN" 2>/dev/null || true
 
 # Render with BOTH connectors first and prove Dex survives the new one, while the
@@ -248,6 +258,38 @@ if ! render_dex_and_verify "Open Entry only"; then
   docker restart authelia >/dev/null 2>&1 || true
   rm -f "$DROPIN"
   bash "$SCRIPTS/self-check/ensure-dex.sh" >/dev/null 2>&1 || true
+  exit 1
+fi
+
+# --- 5. the gates' OIDC clients ----------------------------------------------
+# maison, mesh-console and auth-console each sign in with a client registered at
+# Dex through auth-registrar (ensure-gate-clients.sh). On a box Dex was not running
+# on before this script (unclaimed, so no Local Account connector), every
+# registration the self-check tried got a 503 and the gates fell back to
+# client_id=<name>, which Dex answers with "Invalid client_id provided". Register
+# them now that Dex is up. A script exit of 0 is not proof: just after Dex starts,
+# the registrar's gRPC link can still be reconnecting, its first call answers 503,
+# and the script reads that as "no Dex yet". So check each client at Dex itself,
+# and retry until none is missing.
+missing_gate_clients() {
+  local gate missing=""
+  for gate in maison mesh-console auth-console; do
+    curl -s --max-time 10 "https://${DEX_HOST}/auth?client_id=${gate}&response_type=code&scope=openid" 2>/dev/null \
+      | grep -q 'Invalid client_id' && missing="${missing} ${gate}"
+  done
+  echo "${missing# }"
+}
+gates_ok=0
+for attempt in 1 2 3 4 5; do
+  bash "$SCRIPTS/self-check/ensure-gate-clients.sh" || true
+  missing="$(missing_gate_clients)"
+  [ -z "$missing" ] && { gates_ok=1; echo "Gate clients registered at Dex (attempt $attempt)"; break; }
+  echo "WARNING: Dex does not know: $missing (attempt $attempt)"
+  sleep 10
+done
+if [ "$gates_ok" != "1" ]; then
+  echo "ERROR: gates without a client at Dex ($missing): every login will fail with 'Invalid client_id'."
+  echo "       Re-run: bash $SCRIPTS/self-check/ensure-gate-clients.sh"
   exit 1
 fi
 
