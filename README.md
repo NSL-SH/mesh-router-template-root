@@ -41,7 +41,7 @@ the `caddy_*` labels on that container.
 A newly-installed server seeds its owner account **unclaimed** — the account exists
 but is disabled, and has **no Local Account connector** until it is claimed. With no
 other connector either, Dex cannot start, so it is simply not running: every app's
-sign-in page says sign-in is unavailable, and links to `SETUP_URL` when one is set.
+sign-in page says sign-in is unavailable.
 That is deliberate: there is no default password to guess, and nothing advertises a
 login that cannot work.
 
@@ -325,7 +325,7 @@ Markers live in `${DATA_ROOT}/AppData/mesh/migration-markers/`. See
 | `DEX_THEME_SRC` | _(unset)_ | Directory shaped like `dex-theme/` (`templates/*.html`, `themes/<name>/`) that replaces the login UI |
 | `PLATFORM_PROJECTS` | `mesh,auth,maison` | Compose projects that are the platform, not user apps: Mesh Console lists them as platform containers, and `tools/migrate.sh` neither stops nor starts them as apps |
 | `OPERATOR_API`, `TRUSTED_PUBKEY_HOST_SUFFIXES` | _(unset)_ | For a box run by an operator: the control-plane URL the Access page reads the support SSH key from, and the key-comment host suffixes it marks as trusted. Inert when empty |
-| `SETUP_URL` | _(unset)_ | Where an owner finishes setting the box up. While no sign-in method exists yet (unclaimed, no drop-in connector) every app's sign-in page links there. Inert when empty |
+| `SETUP_URL` | _(unset)_ | Where an owner finishes setting the box up. While no sign-in method exists yet (unclaimed, no drop-in connector) the registrar returns it with its `503`. AppShield 4.x gates linked to it from their sign-in page; 5.x gates do not. Inert when empty |
 | `FEEDBACK_URL`, `FEEDBACK_TOKEN` | _(unset)_ | For a box run by an operator: the endpoint Maison's "Send feedback" posts to, and the bearer token it sends. Both or neither. Inert when empty — the menu entry does not exist. `ensure-maison-stack.sh` hands them to Maison as its managed `feedback` setting (token in Maison's secret store) and releases it when they are empty. Contract: Maison's `docs/feedback.md` |
 | `MAISON_SETTINGS_OWNER` | `mesh` | The name Maison shows on the settings this template manages for it ("Managed by …"): mail, feedback, routing. An operator layer sets its own (template-root: `Yundera`) |
 | `IP_ZONE` | _(from the provider)_ | The zone a [mesh-router-nameserver](https://github.com/NSL-SH/mesh-router-nameserver) serves this box's IP names in (`ip.nsl.sh`: `<ip-dashed>.ip.nsl.sh` → that IP). The agent registers its direct routes there and Maison publishes every app on `<app>-<ip-dashed>.<IP_ZONE>` (`APP_IP_ZONE` in `.env.app`); the backend signs `*.<IP_ZONE>` into the box certificate (`CERT_EXTRA_SANS`). **Required**: there is no nip.io fallback. Unset or empty, `ensure-ip-zone.sh` fills it from the `ipZone` the backend publishes (`<backend>/router/api/version`) and fails when there is none — the box then has no direct route, only its tunnel. A non-empty value is left alone |

@@ -18,8 +18,8 @@ storage:
 web:
   http: 0.0.0.0:5556
 
-# Client-management gRPC API. auth-registrar (mesh-auth, REGISTRAR_BACKEND=dex)
-# calls CreateClient here when a PCS app first logs in. This API is
+# Client-management gRPC API. auth-registrar (mesh-auth) calls CreateClient /
+# UpdateClient / DeleteClient here for its RFC 7591 endpoint. This API is
 # UNAUTHENTICATED, so it is bound to the isolated `dex-internal` network ONLY
 # (not 0.0.0.0). App containers live on `pcs` and therefore cannot reach it; only
 # auth-registrar (also on dex-internal) can.
@@ -97,9 +97,8 @@ sessions:
 # path is Authelia itself, not a second identity to keep track of.
 
 # Application clients are NOT defined statically — auth-registrar registers them
-# dynamically over Dex's gRPC API. The registrar is stateless (it persists no
-# secrets), and apps re-register on every login, so the client list here is
-# disposable cache that rebuilds itself.
+# dynamically over Dex's gRPC API, for Maison and the gate scripts, which keep the
+# secrets. They live only in dex.db (see ensure-dex.sh on losing it).
 
 # EVERY connector is a drop-in in connectors.d/, appended by ensure-dex.sh — none
 # are declared here, and the key below is deliberately left with no items.

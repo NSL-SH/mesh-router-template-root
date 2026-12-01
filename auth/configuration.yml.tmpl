@@ -4,8 +4,8 @@
 # Authelia is NOT the top-level IdP. Dex (auth-${DOMAIN}) is the broker; Authelia
 # is one OIDC connector behind it, owning the *local* account — the credential
 # that used to live in CasaOS. It therefore has exactly ONE OIDC client (Dex),
-# registered statically below. Per-app clients stay on Dex's gRPC path via
-# auth-registrar, so there is no dynamic registration here.
+# registered statically below. Per-app clients are Dex's, registered over
+# auth-registrar's RFC 7591 endpoint, so there is no dynamic registration here.
 #
 # Rendered by scripts/self-check/ensure-authelia.sh to
 #   ${DATA_ROOT}/AppData/auth/authelia/configuration.yml

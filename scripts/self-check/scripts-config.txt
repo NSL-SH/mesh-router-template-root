@@ -51,7 +51,7 @@ ensure-stack-up.sh
 ensure-auth-stack.sh
 
 # Auxiliary stack — Maison, the dashboard. MUST stay after ensure-auth-stack.sh:
-# its AppShield gate needs auth-registrar / dex reachable by name on `pcs`.
+# its AppShield gate's client comes from auth-registrar, and the gate reaches dex on `pcs`.
 ensure-maison-stack.sh
 
 # The platform gates' OIDC clients (mesh-console, auth-console, maison), registered at

@@ -117,11 +117,16 @@ _og_forget() {
 
 # _og_call <method> <url> <bearer> <body> — prints the body, then the HTTP status on
 # its own last line. The bearer goes through the environment, not the command line.
+# Only what runs in the container is captured (curl's own error included, so a failed
+# call logs why): the docker CLI's stderr stays out of it. On a box without the curl
+# image, `docker run` prints "Unable to find image" and the pull progress there, which
+# used to land in front of the answer and fill the 300 characters a failure logs;
+# --quiet drops that, and anything else the CLI says goes to the log, not the parse.
 _og_call() {
-    printf '%s' "$4" | OG_BEARER="$3" docker run --rm -i --network "$OIDC_GATE_NETWORK" -e OG_BEARER \
+    printf '%s' "$4" | OG_BEARER="$3" docker run --rm -i --quiet --network "$OIDC_GATE_NETWORK" -e OG_BEARER \
         --entrypoint sh "$OIDC_GATE_CURL_IMAGE" -c \
-        'curl -sS -m 20 -X "$0" -H "Authorization: Bearer $OG_BEARER" -H "Content-Type: application/json" --data-binary @- -w "\n%{http_code}" "$1"' \
-        "$1" "$2" 2>&1
+        'curl -sS -m 20 -X "$0" -H "Authorization: Bearer $OG_BEARER" -H "Content-Type: application/json" --data-binary @- -w "\n%{http_code}" "$1" 2>&1' \
+        "$1" "$2"
 }
 
 # oidc_gate_register <state-env> <prefix> <name> <origins-csv>

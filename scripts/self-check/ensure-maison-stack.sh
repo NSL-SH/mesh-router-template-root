@@ -13,9 +13,9 @@
 # SECURITY: the compose file never publishes Maison's port — the AppShield gate in
 # the same stack is the only route in. Do not "temporarily" add a ports: mapping.
 #
-# ORDERING: must run AFTER ensure-auth-stack.sh. The gate needs auth-registrar / dex
-# (auth stack) reachable by name on `pcs`, which it joins as external like every
-# stack.
+# ORDERING: must run AFTER ensure-auth-stack.sh. The gate's client is registered at
+# auth-registrar's RFC 7591 endpoint (oidc-registration) before the deploy, and the
+# gate reaches dex by name on `pcs`, which it joins as external like every stack.
 #
 # Ported from Yundera/template-root; its CasaDash rebrand/legacy-path handling is
 # omitted because this template never shipped `casadash`.
@@ -60,41 +60,35 @@ mkdir -p "$MAISON_DIR"
 
 env_get() { get_env_value "$1"; }
 
-# SSO is a capability of the deployment, not of an app. Store gates interpolate it
-# from here (`OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"`, likewise the three
-# OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET), so the same listing gets
-# SSO where the platform offers it and a password-protected gate where it does not
-# (plain CasaOS, a box without this auth stack): AppShield >= 4.1 never runs open
-# when the variables come out empty.
+# SSO is a capability of the deployment, not of an app. Store gates (AppShield 5)
+# interpolate OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET, so the same
+# listing gets SSO where the platform offers it and a password-protected gate where
+# it does not (plain CasaOS, a box without this auth stack): AppShield never runs
+# open when the variables come out empty.
 #
-#   - Default: OIDC_REGISTRAR_URL names this stack's auth-registrar whenever the
-#     auth stack is deployed. Set it in the mesh .env to point apps at another
-#     registrar.
+#   - Default (this box runs its own login): nothing here. Maison registers a client
+#     per app over the auth stack's RFC 7591 endpoint (the `oidc` setting at the end
+#     of this script) and writes the three into that app's own .env, after .env.app.
 #   - Bring your own provider: OIDC_ISSUER_URL + OIDC_CLIENT_ID + OIDC_CLIENT_SECRET
 #     in the mesh .env make every store gate a client of that provider (Keycloak,
 #     Authentik, Zitadel …) — one client shared by the box's apps. Register each
 #     app's https://<app>-<domain>/AppShield/sso/callback and …/AppShield/logged-out
-#     with it. An issuer suppresses the registrar: AppShield refuses to boot with both.
-#     The secret is forwarded into every app's .env (Maison forwards every key); only
-#     the gates reference it.
+#     with it. The secret is forwarded into every app's .env (Maison forwards every
+#     key); only the gates reference it.
+#
+# OIDC_REGISTRAR_URL is no longer written: the registrar's PTR-attested POST
+# /register went with mesh-auth 2.0, and AppShield 5 refuses to boot with it set.
 #
 # Maison skips an empty key and never deletes one, so a box that drops its SSO keeps
 # the old values in each installed app's .env until they are removed there.
 OIDC_ISSUER_URL_VAL="$(env_get OIDC_ISSUER_URL)"
 OIDC_CLIENT_ID_VAL="$(env_get OIDC_CLIENT_ID)"
 OIDC_CLIENT_SECRET_VAL="$(env_get OIDC_CLIENT_SECRET)"
-OIDC_REGISTRAR_URL_VAL="$(env_get OIDC_REGISTRAR_URL)"
-if [ -n "$OIDC_ISSUER_URL_VAL" ]; then
-    if [ -n "$OIDC_REGISTRAR_URL_VAL" ]; then
-        log_warn "OIDC_ISSUER_URL and OIDC_REGISTRAR_URL are both set in $ENV_FILE; apps get the issuer"
-    fi
-    OIDC_REGISTRAR_URL_VAL=""
-    if [ -z "$OIDC_CLIENT_ID_VAL" ] || [ -z "$OIDC_CLIENT_SECRET_VAL" ]; then
-        log_warn "OIDC_ISSUER_URL is set without OIDC_CLIENT_ID/OIDC_CLIENT_SECRET; store gates will refuse to start"
-    fi
-elif [ -z "$OIDC_REGISTRAR_URL_VAL" ] && [ -f "$AUTH_STACK_DIR/docker-compose.yml" ] \
-    && grep -q 'container_name: auth-registrar' "$AUTH_STACK_DIR/docker-compose.yml"; then
-    OIDC_REGISTRAR_URL_VAL="http://auth-registrar:9092"
+if [ -n "$(env_get OIDC_REGISTRAR_URL)" ]; then
+    log_warn "OIDC_REGISTRAR_URL in $ENV_FILE is ignored: registrar mode is gone (mesh-auth 2.0, AppShield 5)"
+fi
+if [ -n "$OIDC_ISSUER_URL_VAL" ] && { [ -z "$OIDC_CLIENT_ID_VAL" ] || [ -z "$OIDC_CLIENT_SECRET_VAL" ]; }; then
+    log_warn "OIDC_ISSUER_URL is set without OIDC_CLIENT_ID/OIDC_CLIENT_SECRET; store gates will refuse to start"
 fi
 
 # Temp file + move: Maison reads .env.app from another container, at any moment, to
@@ -117,7 +111,6 @@ APP_PUBLIC_IPV6_DASH=$(env_get PUBLIC_IPV6_DASH)
 APP_IP_ZONE=$(env_get IP_ZONE)
 APP_EMAIL=$(env_get EMAIL)
 DefaultUserName=admin
-OIDC_REGISTRAR_URL=$OIDC_REGISTRAR_URL_VAL
 OIDC_ISSUER_URL=$OIDC_ISSUER_URL_VAL
 OIDC_CLIENT_ID=$OIDC_CLIENT_ID_VAL
 OIDC_CLIENT_SECRET=$OIDC_CLIENT_SECRET_VAL
@@ -224,20 +217,30 @@ fi
 # that app's .env. On while this box runs its own login (the auth stack and its
 # registration token); released when the mesh .env brings its own issuer, whose
 # shared client the apps get through .env.app above instead. A store gate is
-# provisioned once its listing declares an `oidc` block (AppShield 5.0 static mode);
-# one still on AppShield 4.x keeps OIDC_REGISTRAR_URL from .env.app. The platform's
-# own gates (this stack's included) are the template's: ensure-gate-clients.sh.
+# provisioned the same way, from its listing's `oidc` block (AppShield 5 static mode).
+# The platform's own gates (this stack's included) are the template's:
+# ensure-gate-clients.sh.
 #
 # The issuer is Dex's (dex.config.yaml.tmpl), and backchannel=internal because Dex
-# reaches each app's container on `pcs`. A Maison older than the `oidc` setting
-# refuses it: warn and carry on, the apps are then simply not provisioned.
+# reaches each app's container on `pcs`. internal_issuer is Dex on `pcs` too: Maison
+# writes it as each app's OIDC_INTERNAL_ISSUER_URL, so a store gate fetches discovery,
+# keys and tokens from Dex directly, as the platform gates do, and signing in works on
+# a box that cannot reach its own public address. A Maison older than internal_issuer
+# refuses the whole value: retry without it (store gates then use the public issuer).
+# A Maison older than the `oidc` setting refuses both: warn and carry on, the apps are
+# then simply not provisioned.
 OIDC_REG_TOKEN_VAL="$(get_stack_env_value OIDC_REGISTRATION_TOKEN "$AUTH_STACK_ENV" 2>/dev/null || true)"
 DOMAIN_VAL="$(env_get DOMAIN)"
+oidc_setting_json() {
+    local internal=""
+    [ "${1:-}" = legacy ] || internal='"internal_issuer":"http://dex:5556",'
+    printf '{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.%s",%s"token":"${secret:oidc_registration_token}","backchannel":"internal","account_url":"https://auth-console.%s/","sign_out_url":"/AppShield/logout"}' "$DOMAIN_VAL" "$internal" "$DOMAIN_VAL"
+}
 if [ -z "$OIDC_ISSUER_URL_VAL" ] && [ -n "$OIDC_REG_TOKEN_VAL" ] && [ -n "$DOMAIN_VAL" ] \
     && json_safe "$DOMAIN_VAL"; then
     { printf '%s' "$OIDC_REG_TOKEN_VAL" | maison_cli secret set oidc_registration_token \
-        && printf '{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.%s","token":"${secret:oidc_registration_token}","backchannel":"internal","account_url":"https://auth-console.%s/","sign_out_url":"/AppShield/logout"}' "$DOMAIN_VAL" "$DOMAIN_VAL" \
-            | maison_cli settings set oidc --owner "$OWNER"; } \
+        && { oidc_setting_json | maison_cli settings set oidc --owner "$OWNER" 2>/dev/null \
+            || oidc_setting_json legacy | maison_cli settings set oidc --owner "$OWNER"; }; } \
         || log_warn "Maison refused the oidc setting (an image older than OIDC provisioning?); native-OIDC apps get no SSO client"
 else
     maison_cli settings release oidc 2>/dev/null || true

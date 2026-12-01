@@ -743,8 +743,9 @@ ensure_pcs_network() {
 }
 
 # The network between Maison and auth-registrar's RFC 7591 endpoint, and nothing
-# else (see the auth stack's docker-compose.yml). --internal: no egress of its own,
-# both members have pcs. Owned by no stack, like pcs, so that the maison stack, which
+# else (see the auth stack's docker-compose.yml) — plus the one-shot curl containers
+# of library/oidc-gate.sh. --internal: no egress, and nothing on it needs any. Owned
+# by no stack, like pcs, so that the maison stack, which
 # joins it as external, never depends on the auth stack having come up. Never give it
 # to an app: the endpoint mints OIDC clients.
 #

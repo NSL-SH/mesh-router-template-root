@@ -22,14 +22,15 @@
 #   dex/frontend/            rendered login theme (tools/provision-dex-frontend.sh)
 #
 # RECOVERY / BACKUP: none of this needs backing up — it is all CACHE.
-#   - The auth-registrar (mesh-auth) is STATELESS: its OIDC client-secret cache
-#     lives inside the container (DEX_CLIENTS_DIR=/tmp/dex-clients), never on a
-#     volume. On restart it transparently rotates each client's secret on the
-#     next /register.
-#   - dex.db is rebuilt automatically on loss. Apps re-register on their next
-#     login (the AppShield sidecars hold no persisted creds), and users simply
-#     log in again (Dex regenerates its signing keys, invalidating old tokens).
-#     Deleting ${DATA_ROOT}/AppData/auth/dex is therefore safe — this script
+#   - The auth-registrar (mesh-auth) is STATELESS: the caller keeps each client's
+#     secret, and its registration access token is derived from REGISTRATION_TOKEN.
+#   - dex.db is rebuilt automatically on loss, and users simply log in again (Dex
+#     regenerates its signing keys, invalidating old tokens). It is NOT pure cache:
+#     it holds the app clients Maison and the gate scripts registered, and both
+#     skip an unchanged client, so a lost one comes back only when its metadata
+#     changes or its caller's record is cleared (Maison: <appDir>/.oidc.json; a
+#     gate: its *_OIDC_REGISTERED line). Until then that app's SSO fails.
+#     Deleting ${DATA_ROOT}/AppData/auth/dex costs those clients — this script
 #     reconstructs config.yaml, the ensure-connector-* scripts rewrite their
 #     drop-ins, and the rest self-heals through normal logins.
 #   - ONE EXCEPTION: a drop-in that no script owns (one placed by hand, or by a
