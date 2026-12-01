@@ -170,9 +170,11 @@ Maison for store apps, by the template's scripts for the platform's own gates.
    `OIDC_CLIENT_SECRET` into the app's `.env`, and the listing maps them to the app's own
    settings (an AppShield gate passes them through). The app talks to Dex as any OIDC
    client would; `auth.${DOMAIN}` resolves to this box and carries the zone's public
-   wildcard, so its server-side calls stay here. A gate also gets
-   `OIDC_INTERNAL_ISSUER_URL=http://dex:5556` from its listing, for discovery, the token
-   exchange and JWKS.
+   wildcard, so its server-side calls stay here. Maison also writes
+   `OIDC_INTERNAL_ISSUER_URL=http://dex:5556` (the setting's `internal_issuer`, from
+   `ensure-maison-stack.sh`), which a gate's listing passes through for discovery, the
+   token exchange and JWKS, so they stay on the box even when it cannot reach its own
+   public address. No listing writes Dex's address itself.
 
 That endpoint exists only on the `oidc-registration` network (Maison, the registrar and
 the gate scripts' one-shot curl, created by `ensure_oidc_registration_network`), not on

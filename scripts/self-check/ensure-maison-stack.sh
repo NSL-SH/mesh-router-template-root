@@ -222,15 +222,25 @@ fi
 # ensure-gate-clients.sh.
 #
 # The issuer is Dex's (dex.config.yaml.tmpl), and backchannel=internal because Dex
-# reaches each app's container on `pcs`. A Maison older than the `oidc` setting
-# refuses it: warn and carry on, the apps are then simply not provisioned.
+# reaches each app's container on `pcs`. internal_issuer is Dex on `pcs` too: Maison
+# writes it as each app's OIDC_INTERNAL_ISSUER_URL, so a store gate fetches discovery,
+# keys and tokens from Dex directly, as the platform gates do, and signing in works on
+# a box that cannot reach its own public address. A Maison older than internal_issuer
+# refuses the whole value: retry without it (store gates then use the public issuer).
+# A Maison older than the `oidc` setting refuses both: warn and carry on, the apps are
+# then simply not provisioned.
 OIDC_REG_TOKEN_VAL="$(get_stack_env_value OIDC_REGISTRATION_TOKEN "$AUTH_STACK_ENV" 2>/dev/null || true)"
 DOMAIN_VAL="$(env_get DOMAIN)"
+oidc_setting_json() {
+    local internal=""
+    [ "${1:-}" = legacy ] || internal='"internal_issuer":"http://dex:5556",'
+    printf '{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.%s",%s"token":"${secret:oidc_registration_token}","backchannel":"internal","account_url":"https://auth-console.%s/","sign_out_url":"/AppShield/logout"}' "$DOMAIN_VAL" "$internal" "$DOMAIN_VAL"
+}
 if [ -z "$OIDC_ISSUER_URL_VAL" ] && [ -n "$OIDC_REG_TOKEN_VAL" ] && [ -n "$DOMAIN_VAL" ] \
     && json_safe "$DOMAIN_VAL"; then
     { printf '%s' "$OIDC_REG_TOKEN_VAL" | maison_cli secret set oidc_registration_token \
-        && printf '{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.%s","token":"${secret:oidc_registration_token}","backchannel":"internal","account_url":"https://auth-console.%s/","sign_out_url":"/AppShield/logout"}' "$DOMAIN_VAL" "$DOMAIN_VAL" \
-            | maison_cli settings set oidc --owner "$OWNER"; } \
+        && { oidc_setting_json | maison_cli settings set oidc --owner "$OWNER" 2>/dev/null \
+            || oidc_setting_json legacy | maison_cli settings set oidc --owner "$OWNER"; }; } \
         || log_warn "Maison refused the oidc setting (an image older than OIDC provisioning?); native-OIDC apps get no SSO client"
 else
     maison_cli settings release oidc 2>/dev/null || true
