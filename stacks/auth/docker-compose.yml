@@ -192,7 +192,7 @@ services:
   # REGISTRATION_TOKEN, and the caller keeps the secret.
   # =============================================================================
   auth-registrar:
-    image: ghcr.io/nsl-sh/mesh-auth:2.0.0
+    image: ghcr.io/nsl-sh/mesh-auth:2.0.1
     container_name: auth-registrar
     hostname: auth-registrar
     cpu_shares: 40
