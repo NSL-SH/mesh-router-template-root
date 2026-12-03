@@ -37,8 +37,27 @@ if [ -f /.dockerenv ]; then
     exit 0
 fi
 
+# What the box reports about its own updates, for an operator's uptime monitor
+# (Trello #1122): Maison serves it without a login at /status/os (OS_STATUS_FILE in
+# the maison stack). A word from a fixed list and the time of the check, nothing
+# else — Maison relays no other field and refuses any other word. See
+# library/docker.sh for what to do when it says new-major.
+OS_STATUS_DIR="$MESH_ROOT/data/os-updates"
+OS_STATUS_FILE="$OS_STATUS_DIR/status.json"
+# Set the first night a Docker patch of the held major is out but not installed;
+# patch-lag is reported only from the second night on (one failed night is noise).
+PATCH_LAG_MARK="$OS_STATUS_DIR/patch-lag-since"
+
+write_os_status() {
+    mkdir -p "$OS_STATUS_DIR"
+    printf '{"state":"%s","checked_at":"%s"}\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$OS_STATUS_FILE.tmp"
+    chmod 644 "$OS_STATUS_FILE.tmp"
+    mv -f "$OS_STATUS_FILE.tmp" "$OS_STATUS_FILE"
+}
+
 OS_ID="$( . /etc/os-release 2>/dev/null; printf '%s' "${ID:-}" )"
 if [ "$OS_ID" != "debian" ]; then
+    write_os_status unmanaged
     echo "Host is '${OS_ID:-unknown}', not Debian: OS updates left to the distro's own setup"
     exit 0
 fi
@@ -46,6 +65,7 @@ fi
 UU_CONF_FILE="/etc/apt/apt.conf.d/52mesh-unattended-upgrades"
 
 if [ "${MESH_OS_UPDATES:-on}" = "off" ]; then
+    write_os_status off
     if [ -f "$UU_CONF_FILE" ] || [ -f "$DOCKER_APT_PIN_FILE" ]; then
         rm -f "$UU_CONF_FILE" "$DOCKER_APT_PIN_FILE"
         echo "→ MESH_OS_UPDATES=off: removed this template's unattended-upgrades config and Docker pin"
@@ -149,7 +169,70 @@ fi
 ensure_uu_config
 docker_ensure_apt_pin
 
+# The words for status.json, after the upgrade: whatever is still to do once the
+# box has done all it can on its own. Prints one log line per reason.
+os_state() {
+    local reasons=() newest installed candidate pkg lagging="" since codename stable
+    newest="$(docker_repo_newest_major docker-ce)"
+    if [ -n "$newest" ] && [ "$newest" -gt "$DOCKER_MAJOR" ]; then
+        echo "→ Docker Engine $newest is out; this template holds $DOCKER_MAJOR (library/docker.sh)" >&2
+        reasons+=(new-major)
+    fi
+    newest="$(docker_repo_newest_major docker-compose-plugin)"
+    if [ -n "$newest" ] && [ "$newest" -gt "$DOCKER_COMPOSE_MAJOR" ]; then
+        echo "→ Docker Compose $newest is out; this template holds $DOCKER_COMPOSE_MAJOR (library/docker.sh)" >&2
+        [[ " ${reasons[*]} " == *" new-major "* ]] || reasons+=(new-major)
+    fi
+
+    for pkg in docker-ce docker-compose-plugin; do
+        installed="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"
+        candidate="$(apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/ { print $2 }')"
+        if [ -n "$installed" ] && [ -n "$candidate" ] && [ "$candidate" != "(none)" ] \
+            && dpkg --compare-versions "$candidate" gt "$installed"; then
+            echo "→ $pkg $candidate is out, $installed installed" >&2
+            lagging=1
+        fi
+    done
+    if [ -n "$lagging" ]; then
+        [ -f "$PATCH_LAG_MARK" ] || date +%s > "$PATCH_LAG_MARK"
+        since="$(cat "$PATCH_LAG_MARK" 2>/dev/null || echo 0)"
+        # 20h: last night's run set it, not this one.
+        if [ $(( $(date +%s) - since )) -ge 72000 ]; then
+            reasons+=(patch-lag)
+        fi
+    else
+        rm -f "$PATCH_LAG_MARK"
+    fi
+
+    # Debian stable moving on (14 "forky") is a template release too. Read from
+    # Debian's own Release file; no answer is no news, not an alert.
+    codename="$( . /etc/os-release 2>/dev/null; printf '%s' "${VERSION_CODENAME:-}" )"
+    stable="$(curl -fsS --max-time 20 https://deb.debian.org/debian/dists/stable/Release 2>/dev/null \
+        | sed -n 's/^Codename: *//p' | head -1)"
+    if [ -n "$codename" ] && [ -n "$stable" ] && [ "$stable" != "$codename" ]; then
+        echo "→ Debian stable is now '$stable'; this host runs '$codename'" >&2
+        reasons+=(new-debian)
+    fi
+
+    if [ "${#reasons[@]}" -eq 0 ]; then
+        echo ok
+    else
+        (IFS=,; echo "${reasons[*]}")
+    fi
+}
+
+# A failed upgrade still gets its status written (it is what the monitor is for),
+# then fails the script as before.
+upgrade_rc=0
 if [ "${SELF_CHECK_NIGHTLY:-0}" = "1" ]; then
-    run_upgrade
+    run_upgrade || upgrade_rc=$?
 fi
 report_state
+# Only the nightly run: it is the one that upgrades, so a lag seen by a daytime run
+# (a patch out since 03:00) is not one, and checked_at stays the night's.
+if [ "${SELF_CHECK_NIGHTLY:-0}" = "1" ]; then
+    state="$(os_state)"
+    write_os_status "$state"
+    echo "→ OS update state: $state"
+fi
+exit "$upgrade_rc"

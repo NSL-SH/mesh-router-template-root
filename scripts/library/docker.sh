@@ -14,8 +14,18 @@
 # nightly run upgrades to the new major. Test on holyhorse / watch first.
 #
 # Docker patches a major only for a while after the next one ships, so a stale
-# pin slowly turns back into "no security updates". Trello #1122: an Uptime Kuma
-# monitor compares Docker's latest major with the values in this file.
+# pin slowly turns back into "no security updates". So every box watches for the
+# next major itself (Trello #1122): the nightly run compares the newest major in
+# Docker's apt index with the values below and writes the result to
+# data/os-updates/status.json, which Maison serves without a login at
+# https://<box>/status/os. Yundera's Uptime Kuma pulls that on yunderateam.nsl.sh
+# and mails devops@ when the state is not "ok".
+#
+# WHEN THAT MONITOR SAYS "new-major": read the new major's release notes (API
+# versions dropped, compose changes), bump the value below, test on holyhorse /
+# watch (the next nightly run upgrades them; check Maison, the admin app and a
+# socket-using store app), then release the template. The monitor clears on its
+# own once yunderateam has upgraded.
 
 # docker-ce, docker-ce-cli, docker-ce-rootless-extras (versions "5:<major>.x").
 DOCKER_MAJOR=29
@@ -50,6 +60,16 @@ Package: docker-compose-plugin
 Pin: origin download.docker.com
 Pin-Priority: -1
 EOF
+}
+
+# The newest major of a Docker package in the apt index, whatever the pin above
+# holds back: madison lists every version the index has, pins ignored. Handles
+# the engine's epoch ("5:29.10.1-1~debian.13~trixie" → 29) and compose's lack of
+# one ("5.8.1-1~debian.13~trixie" → 5). Empty when the index has none.
+docker_repo_newest_major() {
+    apt-cache madison "$1" 2>/dev/null \
+        | awk -F'|' '{ v = $2; gsub(/ /, "", v); sub(/^[0-9]+:/, "", v); split(v, p, "."); if (p[1] ~ /^[0-9]+$/) print p[1] }' \
+        | sort -n | tail -1
 }
 
 # Write the pin when it differs. Prints what it did; returns 0 either way.

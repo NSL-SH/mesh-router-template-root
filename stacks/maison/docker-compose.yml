@@ -119,7 +119,12 @@ services:
       # What this exposes is the app's name and its icon, both of which the login page
       # already shows. Bypassed requests still have every identity header stripped
       # (AppShield router.go), so this cannot be used to forge a user.
-      ALLOWED_PATHS: "manifest.webmanifest,icons"
+      #
+      # status/os is the third: the host's OS-update state for Yundera's uptime
+      # monitor (Trello #1122), which has no login. Maison answers it with one word
+      # from a fixed list and a timestamp, no versions (see OS_STATUS_FILE below).
+      # AppShield reserves `health`, hence `status`.
+      ALLOWED_PATHS: "manifest.webmanifest,icons,status/os"
       # Signs the identity assertion maison-app verifies (see the SECURITY note at
       # the top). The audience is this gate's APP_NAME, its hostname: `maison`.
       # Empty only on a run that predates the key, where the gate sends none and
@@ -141,7 +146,7 @@ services:
   # The dashboard itself. Named `maison-app` so the gate above can own the public
   # name `maison` — see the naming note there.
   maison-app:
-    image: ghcr.io/nsl-sh/maison:1.1.129
+    image: ghcr.io/nsl-sh/maison:1.1.130
     container_name: maison-app
     hostname: maison-app
     restart: unless-stopped
@@ -161,6 +166,13 @@ services:
       # ignores it and stays open to `pcs`.
       IDENTITY_ASSERTION_SECRET: "${MAISON_ASSERTION_SECRET:-}"
       IDENTITY_ASSERTION_AUDIENCE: "maison"
+
+      # The host's OS-update state, written by the nightly self-check
+      # (ensure-os-up-to-date.sh) and served at /status/os without a login — the
+      # gate's ALLOWED_PATHS above lets that one path through. A path inside this
+      # container: the data root is mounted at /DATA (volumes below).
+      # VERSION-COUPLED: Maison 1.1.130 and later; an older image ignores it.
+      OS_STATUS_FILE: "/DATA/AppData/mesh/data/os-updates/status.json"
 
       # DATA_ROOT is mounted at the same path inside the container as on the host,
       # so the two are equal here. They may differ elsewhere (a dev box, Docker
