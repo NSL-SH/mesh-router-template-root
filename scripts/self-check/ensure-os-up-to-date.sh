@@ -55,10 +55,40 @@ write_os_status() {
     mv -f "$OS_STATUS_FILE.tmp" "$OS_STATUS_FILE"
 }
 
+# Prints "new-major" when Docker's apt index has an Engine or Compose major beyond
+# the ones library/docker.sh holds, nothing otherwise; the details go to stderr.
+# A fleet-wide fact, not one about this box: it holds on any host that reads
+# Docker's repository, Ubuntu included.
+docker_major_state() {
+    local newest found=""
+    newest="$(docker_repo_newest_major docker-ce)"
+    if [ -n "$newest" ] && [ "$newest" -gt "$DOCKER_MAJOR" ]; then
+        echo "→ Docker Engine $newest is out; this template holds $DOCKER_MAJOR (library/docker.sh)" >&2
+        found=1
+    fi
+    newest="$(docker_repo_newest_major docker-compose-plugin)"
+    if [ -n "$newest" ] && [ "$newest" -gt "$DOCKER_COMPOSE_MAJOR" ]; then
+        echo "→ Docker Compose $newest is out; this template holds $DOCKER_COMPOSE_MAJOR (library/docker.sh)" >&2
+        found=1
+    fi
+    if [ -n "$found" ]; then echo new-major; fi
+}
+
 OS_ID="$( . /etc/os-release 2>/dev/null; printf '%s' "${ID:-}" )"
 if [ "$OS_ID" != "debian" ]; then
-    write_os_status unmanaged
     echo "Host is '${OS_ID:-unknown}', not Debian: OS updates left to the distro's own setup"
+    # The Docker-major check still runs, nightly, on the apt index the distro's own
+    # timer keeps fresh (Ubuntu's apt-daily): nothing here updates or installs. A
+    # host without apt has nothing to compare and says so.
+    if [ "${SELF_CHECK_NIGHTLY:-0}" = "1" ]; then
+        if command -v apt-cache >/dev/null 2>&1; then
+            state="$(docker_major_state)"
+            write_os_status "${state:-ok}"
+            echo "→ OS update state: ${state:-ok}"
+        else
+            write_os_status unmanaged
+        fi
+    fi
     exit 0
 fi
 
@@ -172,17 +202,9 @@ docker_ensure_apt_pin
 # The words for status.json, after the upgrade: whatever is still to do once the
 # box has done all it can on its own. Prints one log line per reason.
 os_state() {
-    local reasons=() newest installed candidate pkg lagging="" since codename stable
-    newest="$(docker_repo_newest_major docker-ce)"
-    if [ -n "$newest" ] && [ "$newest" -gt "$DOCKER_MAJOR" ]; then
-        echo "→ Docker Engine $newest is out; this template holds $DOCKER_MAJOR (library/docker.sh)" >&2
-        reasons+=(new-major)
-    fi
-    newest="$(docker_repo_newest_major docker-compose-plugin)"
-    if [ -n "$newest" ] && [ "$newest" -gt "$DOCKER_COMPOSE_MAJOR" ]; then
-        echo "→ Docker Compose $newest is out; this template holds $DOCKER_COMPOSE_MAJOR (library/docker.sh)" >&2
-        [[ " ${reasons[*]} " == *" new-major "* ]] || reasons+=(new-major)
-    fi
+    local reasons=() major installed candidate pkg lagging="" since codename stable
+    major="$(docker_major_state)"
+    if [ -n "$major" ]; then reasons+=("$major"); fi
 
     for pkg in docker-ce docker-compose-plugin; do
         installed="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"
