@@ -7,6 +7,11 @@ ensure-nightly-self-check.sh
 ensure-logrotate.sh
 
 # Prerequisites
+# OS + Docker CE updates (Debian: unattended-upgrades on Debian stable and Docker
+# stable within the majors in library/docker.sh). The upgrade runs only in the
+# nightly run (SELF_CHECK_NIGHTLY=1); other runs converge the config. BEFORE
+# ensure-docker-installed.sh, so a fresh Docker install already sees the major pin.
+ensure-os-up-to-date.sh
 ensure-docker-installed.sh
 # Host kernel parameters persisted in /etc/sysctl.d (ip_nonlocal_bind: an app port
 # published on a VPN address must survive a boot where the VPN comes up last).

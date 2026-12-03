@@ -52,6 +52,10 @@ fi
 
 # Append the managed entry. Trailing newline is required: crontab refuses
 # input with "new crontab file is missing newline before EOF" otherwise.
-NEW=$(printf '%s\n%s bash %s > /dev/null 2>&1 %s\n' "$FILTERED" "$SCHEDULE" "$SCRIPT_FILE" "$MARKER")
+# SELF_CHECK_NIGHTLY=1 marks the scheduled night-window run, the only one allowed
+# to disrupt services (OS + Docker upgrades, ensure-os-up-to-date.sh). install.sh
+# and manual runs leave it unset. Yundera's template-root sets the same variable
+# on its own nightly cron line, and this self-check inherits it from there.
+NEW=$(printf '%s\n%s SELF_CHECK_NIGHTLY=1 bash %s > /dev/null 2>&1 %s\n' "$FILTERED" "$SCHEDULE" "$SCRIPT_FILE" "$MARKER")
 printf '%s\n' "$NEW" | crontab -
 echo "Nightly self-check cron set to: $SCHEDULE"

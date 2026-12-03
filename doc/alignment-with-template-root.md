@@ -823,9 +823,16 @@ machine the user already administers, so these would have the installer reconfig
 that is not ours:
 
 `ensure-pcs-user.sh`, `ensure-ssh.sh` (rewrites sshd config), `ensure-swap.sh`,
-`ensure-ubuntu-up-to-date.sh` (unattended apt upgrades), `ensure-support-key.sh`,
-`ensure-yundera-user-data.sh`, `ensure-outbound-ip-family.sh`, and the Proxmox/LVM handling
-in `library/common.sh`.
+`ensure-support-key.sh`, `ensure-yundera-user-data.sh`, `ensure-outbound-ip-family.sh`, and
+the Proxmox/LVM handling in `library/common.sh`.
+
+OS updates are the exception, and went the other way (2026-12, Yundera Trello #1072).
+template-root's `ensure-ubuntu-up-to-date.sh` never upgraded anything: it ran `apt-get update`
+and listed what was pending, and patching depended on whatever the distro image set up — on
+Debian, nothing. The real job now lives here, in `ensure-os-up-to-date.sh` (Debian:
+`unattended-upgrades` on Debian stable + Docker CE stable within a pinned major, upgrades in
+the nightly run only), so FOSS boxes get it too. A machine whose owner patches it
+themselves opts out with `MESH_OS_UPDATES=off`.
 
 Nor the pieces listed in the scope table at the top: the admin app and its
 `ensure-admin-user.sh` / `ensure-admin-gate-secret.sh`, `ensure-connector-yundera.sh`,
