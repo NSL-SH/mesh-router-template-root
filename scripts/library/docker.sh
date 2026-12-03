@@ -18,7 +18,8 @@
 # next major itself (Trello #1122): the nightly run compares the newest major in
 # Docker's apt index with the values below and writes the result to
 # data/os-updates/status.json, which Maison serves without a login at
-# https://<box>/status/os. Yundera's Uptime Kuma pulls that on yunderateam.nsl.sh
+# https://maison-<box>/status/os (the bare domain only while Maison is the root
+# app). Yundera's Uptime Kuma pulls https://maison-yunderateam.nsl.sh/status/os
 # and mails devops@ when the state is not "ok".
 #
 # WHEN THAT MONITOR SAYS "new-major": read the new major's release notes (API
