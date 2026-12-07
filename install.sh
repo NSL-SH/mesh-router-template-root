@@ -641,6 +641,27 @@ if [[ "$WINDOWS_MODE" != true ]] && ! box_claimed; then
 fi
 USAGE_REPORT_CHOICE=""   # on|off, set only when asked this run
 
+# The account email. When the provider's backend has one on file, the self-check
+# (ensure-email-synced.sh) writes it into .env on every run, over whatever was there
+# — so an email typed here would be replaced a minute later. Look it up now, with the
+# same signed call, so the interview does not ask a question that has no effect and
+# the summary can say where the address comes from. Best effort: no answer (backend
+# down, nothing on file, EMAIL_SYNC off) leaves the question as it was.
+ACCOUNT_EMAIL=""
+account_email_lookup() {
+  case "$(env_get EMAIL_SYNC)" in false|0|off|no|disabled) return 0 ;; esac
+  local url="" uid="" sig="" r="" e=""
+  IFS=',' read -r url uid sig <<<"$PROVIDER_STR"
+  [[ -n "$url" && -n "$uid" && -n "$sig" ]] || return 0
+  r=$(curl -fsS --max-time 10 "${url%/}/router/api/user/email/${uid}/${sig}" 2>/dev/null) || return 0
+  e=$(printf '%s' "$r" | sed -n 's/.*"email"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+  if [[ "$e" == *@*.* ]] && ( validate_email "$e" ) >/dev/null 2>&1; then
+    ACCOUNT_EMAIL="$e"
+  fi
+  return 0
+}
+[[ "$WINDOWS_MODE" == true ]] || account_email_lookup
+
 if [[ "$INTERACTIVE" == true && "$WINDOWS_MODE" != true ]]; then
   _asked=false
   _intro() {
@@ -679,9 +700,10 @@ if [[ "$INTERACTIVE" == true && "$WINDOWS_MODE" != true ]]; then
     fi
   fi
 
-  # Email: flag > value already in .env > prompt (default admin@<domain>, which is
-  # also what ensure-env-valid backfills, so accepting it writes nothing).
-  if [[ -z "$EMAIL_ARG" && -z "$(env_get EMAIL)" ]]; then
+  # Email: the account's (it wins anyway) > flag > value already in .env > prompt
+  # (default admin@<domain>, which is also what ensure-env-valid backfills, so
+  # accepting it writes nothing).
+  if [[ -z "$ACCOUNT_EMAIL" && -z "$EMAIL_ARG" && -z "$(env_get EMAIL)" ]]; then
     _intro
     _email=""
     ask_valid _email "Your email, given to the apps you install [admin@${DOMAIN}]: " validate_email "admin@${DOMAIN}" || true
@@ -725,7 +747,15 @@ _email="${EMAIL_ARG:-$(env_get EMAIL)}"
 echo ""
 echo "  Domain:       ${DOMAIN}$(_was "$PREV_DOMAIN" "$DOMAIN" "$PREV_DOMAIN")"
 echo "  Provider:     $(redact_provider "$PROVIDER_STR")$(_was "$PREV_PROVIDER_STR" "$PROVIDER_STR" "$(redact_provider "$PREV_PROVIDER_STR")")"
-echo "  Email:        ${_email:-admin@${DOMAIN} (default)}"
+if [[ -n "$ACCOUNT_EMAIL" ]]; then
+  echo "  Email:        ${ACCOUNT_EMAIL} (from your account at ${PROVIDER_STR%%,*})"
+  if [[ -n "$EMAIL_ARG" && "$EMAIL_ARG" != "$ACCOUNT_EMAIL" ]]; then
+    echo "                --email ${EMAIL_ARG} is replaced by it at every self-check;"
+    echo "                set EMAIL_SYNC=false in .env to keep your own"
+  fi
+else
+  echo "  Email:        ${_email:-admin@${DOMAIN} (default)}"
+fi
 echo "  Data root:    ${DATA_ROOT}"
 echo "  Update from:  ${TARBALL_URL}"
 [[ -n "$ENV_SRC" ]] && echo "  Auto-update:  $([[ "$_auto" == "false" ]] && echo "disabled" || echo "enabled")"

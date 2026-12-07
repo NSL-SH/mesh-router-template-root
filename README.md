@@ -189,7 +189,8 @@ irm https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/install.
 
 At a terminal, `install.sh` asks **everything first**: the provider string and domain
 when a first install was not given them, the owner's login (skipped once the box is
-claimed), the account email (skipped once `.env` has one) and, on a first install,
+claimed), the account email (skipped when your account already has one on file —
+the self-check syncs that one in — or `.env` has one) and, on a first install,
 usage reporting. Each answer is checked as it is typed, and a bad one is asked again.
 Then one summary and one confirmation — and from there the run asks nothing more:
 
