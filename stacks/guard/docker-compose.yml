@@ -84,7 +84,7 @@ services:
       - no-new-privileges:true
 
   mesh-router-guard:
-    image: ghcr.io/nsl-sh/mesh-router-guard:0.2.0
+    image: ghcr.io/nsl-sh/mesh-router-guard:0.2.1
     container_name: mesh-router-guard
     cpu_shares: 30
     mem_limit: 64m
@@ -114,7 +114,7 @@ services:
       - crowdsec
 
   guard-sync:
-    image: ghcr.io/nsl-sh/mesh-router-guard:0.2.0
+    image: ghcr.io/nsl-sh/mesh-router-guard:0.2.1
     container_name: guard-sync
     entrypoint: ["guard-sync"]
     cpu_shares: 20

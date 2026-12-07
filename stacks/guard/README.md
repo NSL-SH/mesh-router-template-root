@@ -59,8 +59,8 @@ brute-force scenarios' job. Its bans stay on the box as well.
   address reported by boxes of **3 different owners within 24 h** is banned fleet-wide, 24 h,
   doubling on each new quorum, capped at 7 days. A box counts after 30 days of history, so no
   owner can ban anyone fleet-wide alone.
-- **Import** (`MESH_GUARD_IMPORT`, default on): the fleet bans plus four public lists merged by
-  the backend: Spamhaus DROP, DShield (SANS ISC), abuse.ch Feodo Tracker and blocklist.de,
+- **Import** (`MESH_GUARD_IMPORT`, default on): the fleet bans plus three public lists merged by
+  the backend: Spamhaus DROP, DShield (SANS ISC) and blocklist.de,
   ~25 k entries. The list is Ed25519-signed; the key is pinned at first use
   (`state/sync/sync.json`). Each entry becomes a CrowdSec decision with origin `nsl-fleet` or
   `nsl-<list>`, renewed about every two days while listed, deleted once delisted, and lapsing on
