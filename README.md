@@ -45,8 +45,10 @@ sign-in page says sign-in is unavailable.
 That is deliberate: there is no default password to guess, and nothing advertises a
 login that cannot work.
 
-`install.sh` normally claims it for you — it prompts for a username and password, or
-takes `--claim-user` / `--claim-password`, or mints one with `--generate`. A box that
+`install.sh` normally claims it for you — it asks for a username and password before
+it starts (a blank password mints one), or takes `--claim-user` / `--claim-password`,
+or mints one with `--generate`. A minted password is printed once at the end; on an
+interactive run it goes to the terminal only, never into the install log. A box that
 was updated rather than installed (the nightly self-check, `--yes` with no
 credentials) stays unclaimed until you claim it over SSH:
 
@@ -183,6 +185,24 @@ curl -fsSL https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/i
 irm https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/install.ps1 | iex
 ```
 
+### Fire and forget
+
+At a terminal, `install.sh` asks **everything first**: the provider string and domain
+when a first install was not given them, the owner's login (skipped once the box is
+claimed), the account email (skipped once `.env` has one) and, on a first install,
+usage reporting. Each answer is checked as it is typed, and a bad one is asked again.
+Then one summary and one confirmation — and from there the run asks nothing more:
+
+- **SIGHUP is ignored**, by the installer and everything it starts, so a dropped SSH
+  session does not stop it; the self-check and the claim still finish.
+- **The output is copied to `/DATA/AppData/mesh/log/install-<date>.log`** (mode 600), so a
+  new session can follow it with `sudo tail -f`.
+- **The password stays in memory**: never written to disk, never exported to the
+  self-check, handed to `claim` over stdin after the self-check and unset.
+
+Without a terminal (`--yes`, or an operator's own self-check piping the installer) nothing
+is asked: flags and `.env` decide, as before, and no install log is kept.
+
 Everything the installer needs is already in `.env`, so nothing has to be re-typed: the
 provider string, domain, data root and update source are read back from disk, printed as a
 summary (the provider signature redacted), and applied after one confirmation.
@@ -195,7 +215,8 @@ Found an existing installation at /DATA/AppData/mesh
   Data root:    /DATA
   Update from:  https://github.com/nsl-sh/mesh-router-template-root/archive/refs/heads/stable.tar.gz
   Auto-update:  disabled
-  Claimed:      yes (alice)
+  Login:        already claimed (alice)
+  Usage report: on
 
 Update this installation? [Y/n]
 ```
@@ -210,8 +231,8 @@ knowing:
   option in the prompt — to genuinely start over, run `uninstall.sh` first.
 - **An already-claimed box is not asked about its owner account**, so the whole update is
   one keypress.
-- **Pass `--domain` / `--provider` to change identity.** That is a deliberate change and
-  skips the confirmation.
+- **Pass `--domain` / `--provider` to change identity.** The summary shows the old value
+  next to the new one before you confirm.
 - **An update does not take the box offline.** The Linux installer stops the mesh stack
   only when the identity changes (`--domain` / `--provider` naming a different value) or
   with `--clean-restart`; a plain update lets the self-check recreate just the services
@@ -223,9 +244,10 @@ knowing:
 - **`--windows` is sticky.** It is recorded as `MESH_WINDOWS_MODE` in `.env`, so an
   argument-less re-run of `install.sh` on WSL keeps taking the Windows path instead of
   falling through to the Linux one and trying to set up cron, logrotate and apt.
-- A first install still requires `--provider` and `--domain` (`-Provider` / `-Domain` on
-  Windows); with neither those flags nor an existing `.env`, the installer says so instead
-  of reporting a missing flag.
+- A first install needs `--provider` and `--domain` (`-Provider` / `-Domain` on
+  Windows). At a terminal the Linux installer asks for a missing one; without a terminal,
+  with neither those flags nor an existing `.env`, it says so instead of reporting a
+  missing flag.
 - **`install.ps1` behaves the same way** — same ladder, same confirmation, same redaction.
   Its one difference: it downloads from a jsDelivr channel base rather than a tarball URL,
   so if `.env` holds an `UPDATE_URL` that names no branch (a fork, tag or mirror) it warns,

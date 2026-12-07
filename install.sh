@@ -17,13 +17,20 @@ trap 'echo "[FAIL] install.sh line $LINENO exited $?" >&2' ERR
 # Usage (update an existing box):
 #   sudo bash install.sh
 #
+# Fire and forget: at a terminal, every question (provider and domain if not
+# given, the owner's login, email, usage reporting) is asked FIRST, followed by a
+# summary and one confirmation. After that nothing is asked, SIGHUP is ignored and
+# the output is copied to $MESH_ROOT/log/install-<date>.log, so the run finishes
+# even if the SSH session drops. Without a terminal (or with --yes) nothing is
+# asked at all: flags and the existing .env decide.
+#
 # Re-running with NO arguments is the supported manual update path. Every value
 # the installer needs is already in the .env on disk, so it is read back rather
 # than re-typed: the run prints the configuration it found, asks for one
 # confirmation, and proceeds. This is how a box with MESH_AUTO_UPDATE=false —
 # where the nightly self-check never syncs the template — gets a new template at
-# all. Passing --provider/--domain on top is a deliberate identity change and
-# still goes straight through.
+# all. Passing --provider/--domain on top is a deliberate identity change; the
+# summary shows the old value beside the new one.
 #
 # Installs track the 'stable' branch by default. Add --channel main to follow the
 # development branch, or --update-url for an arbitrary tarball. Either way the
@@ -82,9 +89,14 @@ update it in place: the provider string, domain and update source are read
 back from the existing .env, so nothing has to be re-typed. Use this when
 MESH_AUTO_UPDATE=false and the nightly self-check is not syncing the template.
 
-Required for a FIRST install only (a re-run reads both from .env):
+Required for a FIRST install only (a re-run reads both from .env; at a
+terminal, a missing one is asked for):
   --provider    Provider connection string (backend_url,userid,signature)
   --domain      Your domain (e.g. alice.nsl.sh)
+
+At a terminal, every question is asked before anything is changed, then one
+confirmation; after that the run needs nobody, survives an SSH disconnect, and
+logs to /DATA/AppData/mesh/log/install-<date>.log.
 
 Options:
   --email       Account email exposed to installed apps (default: admin@<domain>)
@@ -103,14 +115,16 @@ Options:
 Onboarding (the local login for this box):
   --claim-user  Username for the owner account (lowercase; a-z 0-9 _ -)
   --claim-password
-                Password for it. Omit both and you are prompted, if a terminal
-                is available; a re-run that finds the box already claimed asks
-                nothing.
-  --generate    Mint a random password and print it once instead of asking.
+                Password for it (8 characters at least). Omit both and you are
+                asked up front, if a terminal is available; a re-run that finds
+                the box already claimed asks nothing.
+  --generate    Mint a random password and print it once instead of asking
+                (also what a blank answer to the password question does).
   --clean-restart
                 Take the stack down before the self-check even when the
                 identity is unchanged (a domain or provider change always does).
-  --yes, -y     Never prompt. With no credentials given, the box is left
+  --yes, -y     Never prompt, not even the confirmation. With no
+                credentials given, the box is left
                 UNCLAIMED and you claim it later over SSH with
                 scripts/tools/authelia-user-manager.sh claim <username>.
   --help        Show this help
@@ -280,8 +294,8 @@ prompt_secret() {
 }
 
 # Snapshot what the command line actually supplied, before the ladder fills the
-# gaps in. Only an argument-less run is treated as "update this box, please
-# confirm"; naming an identity is a deliberate change and goes straight through.
+# gaps in. Only an argument-less run is an "update this box"; naming an identity
+# is a deliberate change (still confirmed at a terminal, like any run).
 PROVIDER_ARG="$PROVIDER_STR"
 DOMAIN_ARG="$DOMAIN"
 
@@ -313,30 +327,16 @@ MESH_ROOT="$DATA_ROOT/AppData/mesh"
 SCRIPTS_DIR="$MESH_ROOT/scripts"
 TEMPLATE_DIR="$MESH_ROOT/template"
 
-# Validate that we ended up with an identity, from either source.
-if [[ -z "$PROVIDER_STR" || -z "$DOMAIN" ]]; then
-  if [[ -n "$ENV_SRC" ]]; then
-    _missing=""
-    [[ -z "$PROVIDER_STR" ]] && _missing="PROVIDER_STR"
-    [[ -z "$DOMAIN" ]] && _missing="${_missing:+$_missing and }DOMAIN"
-    echo "Error: $ENV_SRC exists but has no $_missing." >&2
-    echo "       An update reads the identity back from that file; since it is not" >&2
-    echo "       there, pass the missing value(s) explicitly this once." >&2
-  else
-    echo "Error: no existing installation found at $APP_DIR." >&2
-    echo "       A first install needs --provider and --domain. Only a re-run over" >&2
-    echo "       an existing install can read them back from disk." >&2
-  fi
-  echo "" >&2
-  usage
-fi
-
 # Validate argument *shape* before anything lands in .env.
 # These values are written verbatim into .env (PROVIDER_STR=..., DOMAIN=...), which
 # is later sourced by bash. An unfilled placeholder like "<SIGNATURE>" — or any
 # other shell metacharacter — turns into a redirect/expansion and aborts the
 # whole stack with the cryptic "syntax error near unexpected token `newline`"
 # instead of telling the user their provider string is wrong. Fail loudly here.
+#
+# Each validate_* exits through die_bad_arg. The interview below runs them in a
+# subshell, `( validate_x "$v" )`, so a bad typed answer prints the same explanation
+# and asks again instead of ending the run.
 die_bad_arg() {
   # $1 = arg name, $2 = bad value, rest = explanation lines
   local name="$1" value="$2"; shift 2
@@ -348,8 +348,13 @@ die_bad_arg() {
     IFS=',' read -r _url _uid _sig <<<"$value"
     [[ -n "$_sig" ]] && shown="${_url},${_uid},${_sig:0:4}…(hidden)"
   fi
-  echo "Error: --${name} is invalid." >&2
-  echo "       Got: ${shown}" >&2
+  [[ "$name" == claim-password ]] && shown="(hidden)"
+  if [[ -n "${ASKING:-}" ]]; then
+    echo "  That ${name/claim-/} is not valid: ${shown}" >&2
+  else
+    echo "Error: --${name} is invalid." >&2
+    echo "       Got: ${shown}" >&2
+  fi
   local line
   for line in "$@"; do echo "       ${line}" >&2; done
   # Say where the bad value came from. On an argument-less update it was read
@@ -376,47 +381,138 @@ die_bad_arg() {
 # Allowlist the characters real values use (URL + base58/base64/hex, and `@`,
 # which operator-issued user ids carry — a Yundera PCS's is `<uid>@yundera.com`);
 # anything else (angle brackets, spaces, quotes, $, backticks, ...) is rejected.
-if [[ ! "$PROVIDER_STR" =~ ^[A-Za-z0-9._:/,+=@-]+$ ]]; then
-  die_bad_arg provider "$PROVIDER_STR" \
-    "Expected: backend_url,userid,signature" \
-    "It contains characters that aren't valid in a provider string."
-fi
-IFS=',' read -r -a _provider_parts <<<"$PROVIDER_STR"
-if [[ "${#_provider_parts[@]}" -ne 3 ]]; then
-  die_bad_arg provider "$PROVIDER_STR" \
-    "Expected 3 comma-separated fields (backend_url,userid,signature)," \
-    "got ${#_provider_parts[@]}."
-fi
-if [[ -z "${_provider_parts[0]}" || -z "${_provider_parts[1]}" || -z "${_provider_parts[2]}" ]]; then
-  die_bad_arg provider "$PROVIDER_STR" \
-    "One of backend_url,userid,signature is empty."
-fi
-if [[ ! "${_provider_parts[0]}" =~ ^https?://[A-Za-z0-9.-]+ ]]; then
-  die_bad_arg provider "$PROVIDER_STR" \
-    "The backend URL (first field) must start with http:// or https://." \
-    "Got URL: ${_provider_parts[0]}"
-fi
-# Catch placeholder words pasted without angle brackets (SIGNATURE, USERID, ...).
-for _f in "${_provider_parts[@]}"; do
-  case "$(printf '%s' "$_f" | tr '[:upper:]' '[:lower:]')" in
-    signature|userid|user-id|user_id|your-signature|your-userid|changeme|placeholder|todo|xxx)
-      die_bad_arg provider "$PROVIDER_STR" \
-        "Still contains a placeholder field ('${_f}')." \
-        "Generate your real userid/signature before installing." ;;
-  esac
-done
+validate_provider() {
+  local v="$1" _f
+  if [[ ! "$v" =~ ^[A-Za-z0-9._:/,+=@-]+$ ]]; then
+    die_bad_arg provider "$v" \
+      "Expected: backend_url,userid,signature" \
+      "It contains characters that aren't valid in a provider string."
+  fi
+  local -a parts
+  IFS=',' read -r -a parts <<<"$v"
+  if [[ "${#parts[@]}" -ne 3 ]]; then
+    die_bad_arg provider "$v" \
+      "Expected 3 comma-separated fields (backend_url,userid,signature)," \
+      "got ${#parts[@]}."
+  fi
+  if [[ -z "${parts[0]}" || -z "${parts[1]}" || -z "${parts[2]}" ]]; then
+    die_bad_arg provider "$v" \
+      "One of backend_url,userid,signature is empty."
+  fi
+  if [[ ! "${parts[0]}" =~ ^https?://[A-Za-z0-9.-]+ ]]; then
+    die_bad_arg provider "$v" \
+      "The backend URL (first field) must start with http:// or https://." \
+      "Got URL: ${parts[0]}"
+  fi
+  # Catch placeholder words pasted without angle brackets (SIGNATURE, USERID, ...).
+  for _f in "${parts[@]}"; do
+    case "$(printf '%s' "$_f" | tr '[:upper:]' '[:lower:]')" in
+      signature|userid|user-id|user_id|your-signature|your-userid|changeme|placeholder|todo|xxx)
+        die_bad_arg provider "$v" \
+          "Still contains a placeholder field ('${_f}')." \
+          "Generate your real userid/signature before installing." ;;
+    esac
+  done
+}
 
 # DOMAIN must be a plain hostname (no scheme, no path, no metacharacters).
-if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ || "$DOMAIN" != *.* ]]; then
-  die_bad_arg domain "$DOMAIN" \
-    "Expected a hostname like alice.nsl.sh (letters, digits, dots, hyphens)."
+validate_domain() {
+  if [[ ! "$1" =~ ^[A-Za-z0-9.-]+$ || "$1" != *.* ]]; then
+    die_bad_arg domain "$1" \
+      "Expected a hostname like alice.nsl.sh (letters, digits, dots, hyphens)."
+  fi
+}
+
+# EMAIL lands in .env too — keep it free of shell metacharacters.
+validate_email() {
+  if [[ ! "$1" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+$ ]]; then
+    die_bad_arg email "$1" "Expected an address like you@example.com."
+  fi
+}
+
+# The owner's login. Same rules as validate_username in
+# scripts/tools/authelia-user-manager.sh, which applies them again at claim time;
+# checked here too so a bad name is refused before the run, not after it.
+validate_claim_user() {
+  if [[ ${#1} -gt 32 || ! "$1" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+    die_bad_arg claim-user "$1" \
+      "Allowed: a lowercase letter or '_', then lowercase letters, digits, '-' or '_'" \
+      "(32 characters at most)."
+  fi
+}
+
+# Same minimum as `authelia-user-manager.sh claim`.
+validate_claim_password() {
+  if [[ ${#1} -lt 8 ]]; then
+    die_bad_arg claim-password "$1" "It must be at least 8 characters."
+  fi
+}
+
+# ask_valid <var> <prompt> <validator> [default]: prompt until the answer passes
+# <validator> (blank takes the default). Returns 1 when there is no terminal, or
+# it closed (Ctrl-D), leaving <var> untouched.
+ask_valid() {
+  local __var="$1" prompt="$2" check="$3" def="${4:-}" v
+  while :; do
+    v=""
+    prompt_line "$prompt" v || return 1
+    [[ -n "$v" ]] || v="$def"
+    [[ -n "$v" ]] || continue
+    if ( ASKING=1; "$check" "$v" ) 2>/dev/tty; then
+      printf -v "$__var" '%s' "$v"
+      return 0
+    fi
+  done
+}
+
+# ask_yes_no <var> <prompt> <default y|n>: sets <var> to "y" or "n".
+ask_yes_no() {
+  local __var="$1" prompt="$2" def="$3" v
+  while :; do
+    v=""
+    prompt_line "$prompt" v || return 1
+    case "${v:-$def}" in
+      y|Y|yes|Yes|YES) printf -v "$__var" y; return 0 ;;
+      n|N|no|No|NO)    printf -v "$__var" n; return 0 ;;
+    esac
+  done
+}
+
+# A first install run at a terminal ASKS for a missing identity instead of
+# refusing: the dashboard's command carries both, but someone installing by hand
+# can paste them here. An update reads them from .env, so it never gets here.
+if [[ -z "$ENV_SRC" && ( -z "$PROVIDER_STR" || -z "$DOMAIN" ) ]] && have_tty; then
+  echo "No existing installation found: this is a first install."
+  echo "The provider string and domain are on your account page (the install command)."
+  echo ""
+  [[ -n "$PROVIDER_STR" ]] || ask_valid PROVIDER_STR "Provider string (backend_url,userid,signature): " validate_provider || true
+  [[ -n "$DOMAIN" ]] || ask_valid DOMAIN "Domain (e.g. alice.nsl.sh): " validate_domain || true
+  echo ""
 fi
 
-# EMAIL, if given, lands in .env too — keep it free of shell metacharacters.
-if [[ -n "$EMAIL_ARG" && ! "$EMAIL_ARG" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+$ ]]; then
-  die_bad_arg email "$EMAIL_ARG" \
-    "Expected an address like you@example.com."
+# Validate that we ended up with an identity, from either source.
+if [[ -z "$PROVIDER_STR" || -z "$DOMAIN" ]]; then
+  if [[ -n "$ENV_SRC" ]]; then
+    _missing=""
+    [[ -z "$PROVIDER_STR" ]] && _missing="PROVIDER_STR"
+    [[ -z "$DOMAIN" ]] && _missing="${_missing:+$_missing and }DOMAIN"
+    echo "Error: $ENV_SRC exists but has no $_missing." >&2
+    echo "       An update reads the identity back from that file; since it is not" >&2
+    echo "       there, pass the missing value(s) explicitly this once." >&2
+  else
+    echo "Error: no existing installation found at $APP_DIR." >&2
+    echo "       A first install needs --provider and --domain. Only a re-run over" >&2
+    echo "       an existing install can read them back from disk." >&2
+  fi
+  echo "" >&2
+  usage
 fi
+
+validate_provider "$PROVIDER_STR"
+validate_domain "$DOMAIN"
+[[ -z "$EMAIL_ARG" ]] || validate_email "$EMAIL_ARG"
+[[ -z "$CLAIM_USER" ]] || validate_claim_user "$CLAIM_USER"
+[[ -z "$CLAIM_PASSWORD" ]] || validate_claim_password "$CLAIM_PASSWORD"
 
 # CHANNEL is persisted to .env and interpolated into a GitHub branch URL, so
 # restrict it to a plain git ref name (letters, digits, ., _, /, -).
@@ -469,14 +565,30 @@ if [[ "$TARBALL_URL" == *.zip ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Confirm an argument-less update.
+# Ask everything first, then run without asking anything.
 #
-# Show what was found and get one keypress before touching anything. Deliberately
-# NOT a two-way "reuse this / start fresh" choice: starting fresh would mean
-# discarding, on a box that predates auth/.stack.env, AUTHELIA_DEX_SECRET and
-# DEX_SESSION_KEY — breaking every login — which is not
+# Every question this run has is asked HERE, before anything is touched: the
+# owner's login, the account email, usage reporting. Then one summary and one
+# confirmation, and from there the run is hands-off — the self-check takes minutes
+# (Docker, image pulls) and the certificate wait up to 20 more, and a prompt that
+# only appeared at the end of that used to keep the box waiting for whoever had
+# walked away.
+#
+# Asking is not the same as applying: the claim itself still has to come after the
+# self-check (ensure-authelia.sh, inside it, creates the account the claim enables).
+# The answers wait in this shell's memory until then. The password is never
+# written to disk nor exported, so neither the self-check nor anything it starts
+# sees it; it reaches the claim over stdin and is unset right after.
+#
+# The confirmation is deliberately NOT a two-way "reuse this / start fresh" choice:
+# starting fresh would mean discarding, on a box that predates auth/.stack.env,
+# AUTHELIA_DEX_SECRET and DEX_SESSION_KEY — breaking every login — which is not
 # something anyone should reach by picking the second menu item. Changing the
 # identity is `--domain` / `--provider`; starting over is uninstall.sh first.
+#
+# Without a terminal (--yes, a pipe from an operator's own self-check) none of
+# this asks anything: flags and .env decide, as before, and a box given no
+# credentials is left unclaimed.
 # ---------------------------------------------------------------------------
 
 # The third field of the provider string is a credential. Never print it.
@@ -490,7 +602,21 @@ redact_provider() {
   fi
 }
 
-if [[ -n "$ENV_SRC" && -z "$PROVIDER_ARG" && -z "$DOMAIN_ARG" ]]; then
+USER_MGR="$SCRIPTS_DIR/tools/authelia-user-manager.sh"
+
+# Is the owner account already claimed? Answered from disk before the run, so the
+# interview can skip the login questions. `claim` records LOCAL_ADMIN_USER; the
+# list covers a box claimed before that key existed. A fresh box has neither, and
+# reads as unclaimed. The claim step re-checks after the self-check either way.
+box_claimed() {
+  [[ -n "$(env_get LOCAL_ADMIN_USER)" ]] && return 0
+  [[ -x "$USER_MGR" ]] && "$USER_MGR" list 2>/dev/null | grep -q '"disabled":false'
+}
+
+IS_UPDATE=false   # an argument-less re-run over an existing install
+[[ -n "$ENV_SRC" && -z "$PROVIDER_ARG" && -z "$DOMAIN_ARG" ]] && IS_UPDATE=true
+
+if [[ "$IS_UPDATE" == true ]]; then
   # A box whose updates are managed by an operator (MESH_UPDATES_MANAGED_BY):
   # the operator pins UPDATE_URL and moves it itself, so a manual update here would
   # be undone at its next run — or, if it changed the source, fight it. The
@@ -502,38 +628,165 @@ if [[ -n "$ENV_SRC" && -z "$PROVIDER_ARG" && -z "$DOMAIN_ARG" ]]; then
     exit 1
   fi
   unset _managed
-  _auto="$(env_get MESH_AUTO_UPDATE)"; [[ -n "$_auto" ]] || _auto="true"
-  _email="$(env_get EMAIL)"
-  _login="$(env_get LOCAL_ADMIN_USER)"
-  echo "Found an existing installation at $(dirname "$ENV_SRC")"
-  echo ""
-  echo "  Domain:       ${DOMAIN}"
-  echo "  Provider:     $(redact_provider "$PROVIDER_STR")"
-  [[ -n "$_email" ]] && echo "  Email:        ${_email}"
-  echo "  Data root:    ${DATA_ROOT}"
-  echo "  Update from:  ${TARBALL_URL}"
-  echo "  Auto-update:  $([[ "$_auto" == "false" ]] && echo "disabled" || echo "enabled")"
-  echo "  Claimed:      $([[ -n "$_login" ]] && echo "yes (${_login})" || echo "unknown — see ${SCRIPTS_DIR}/tools/authelia-user-manager.sh list")"
-  echo ""
-  if have_tty; then
-    _reply=""
-    prompt_line "Update this installation? [Y/n] " _reply || _reply=""
-    case "$_reply" in
-      ""|y|Y|yes|YES|Yes) ;;
-      *)
-        echo ""
-        echo "Aborted. Nothing was changed."
-        echo ""
-        echo "  To change the domain or provider, re-run with --domain / --provider."
-        echo "  To start over from scratch (this DELETES .env and every platform"
-        echo "  secret in it, so installed apps lose their credentials):"
-        echo "      sudo bash ${TEMPLATE_DIR}/uninstall.sh"
-        exit 0 ;;
-    esac
-  fi
-  echo "[..] Updating existing installation..."
-  unset _auto _email _login _reply
 fi
+
+INTERACTIVE=false
+have_tty && INTERACTIVE=true
+
+# The Windows path claims nothing (it runs no self-check), so it has no login to ask
+# about either.
+NEED_CLAIM=false
+if [[ "$WINDOWS_MODE" != true ]] && ! box_claimed; then
+  NEED_CLAIM=true
+fi
+USAGE_REPORT_CHOICE=""   # on|off, set only when asked this run
+
+if [[ "$INTERACTIVE" == true && "$WINDOWS_MODE" != true ]]; then
+  _asked=false
+  _intro() {
+    [[ "$_asked" == true ]] && return 0
+    _asked=true
+    echo "A few questions first. After that the $([[ "$IS_UPDATE" == true ]] && echo update || echo install) runs on its own:"
+    echo "nothing else will be asked, and you can walk away."
+    echo ""
+  }
+
+  if [[ "$NEED_CLAIM" == true ]]; then
+    # Username: flag > prompt (default admin)
+    if [[ -z "$CLAIM_USER" ]]; then
+      _intro
+      ask_valid CLAIM_USER "Username for this server's login [admin]: " validate_claim_user admin || true
+    fi
+    # Password: flag > --generate > prompt twice (blank = generate)
+    if [[ -n "$CLAIM_USER" && -z "$CLAIM_PASSWORD" && "$CLAIM_GENERATE" != true ]]; then
+      _intro
+      while :; do
+        _p1=""; _p2=""
+        prompt_secret "Password (at least 8 characters; leave blank to generate one): " _p1 || break
+        if [[ -z "$_p1" ]]; then
+          CLAIM_GENERATE=true
+          break
+        fi
+        ( ASKING=1; validate_claim_password "$_p1" ) 2>/dev/tty || continue
+        prompt_secret "Repeat it: " _p2 || break
+        if [[ "$_p1" == "$_p2" ]]; then
+          CLAIM_PASSWORD="$_p1"
+          break
+        fi
+        echo "The two passwords did not match. Try again." > /dev/tty
+      done
+      unset _p1 _p2
+    fi
+  fi
+
+  # Email: flag > value already in .env > prompt (default admin@<domain>, which is
+  # also what ensure-env-valid backfills, so accepting it writes nothing).
+  if [[ -z "$EMAIL_ARG" && -z "$(env_get EMAIL)" ]]; then
+    _intro
+    _email=""
+    ask_valid _email "Your email, given to the apps you install [admin@${DOMAIN}]: " validate_email "admin@${DOMAIN}" || true
+    [[ -z "$_email" || "$_email" == "admin@${DOMAIN}" ]] || EMAIL_ARG="$_email"
+    unset _email
+  fi
+
+  # Usage reporting: asked on a first install only. An existing box keeps what it
+  # has (absent = on); Mesh Console and set-usage-report.sh change it later.
+  if [[ -z "$ENV_SRC" && -z "$(env_get MESH_USAGE_REPORT)" ]]; then
+    _intro
+    echo "Usage reporting: once a day's list grows, this server sends ${PROVIDER_STR%%,*}"
+    echo "the date and the names of the apps opened from outside it (nothing else)."
+    _u=""
+    if ask_yes_no _u "Turn usage reporting on? [Y/n] " y; then
+      [[ "$_u" == y ]] && USAGE_REPORT_CHOICE=on || USAGE_REPORT_CHOICE=off
+    fi
+    unset _u
+  fi
+  [[ "$_asked" == true ]] && echo ""
+  unset -f _intro
+  unset _asked
+fi
+# Non-interactive with credentials but no name: the seed's own default.
+if [[ "$NEED_CLAIM" == true && -z "$CLAIM_USER" ]] \
+   && [[ -n "$CLAIM_PASSWORD" || "$CLAIM_GENERATE" == true ]]; then
+  CLAIM_USER="admin"
+fi
+
+# ---- Summary ----------------------------------------------------------------
+_was() { [[ -n "$1" && "$1" != "$2" ]] && printf '  (was %s)' "$3"; }
+if [[ "$IS_UPDATE" == true ]]; then
+  echo "Found an existing installation at $(dirname "$ENV_SRC")"
+elif [[ -n "$ENV_SRC" ]]; then
+  echo "Reinstalling over the existing installation at $(dirname "$ENV_SRC")"
+else
+  echo "Ready to install"
+fi
+_auto="$(env_get MESH_AUTO_UPDATE)"; [[ -n "$_auto" ]] || _auto="true"
+_email="${EMAIL_ARG:-$(env_get EMAIL)}"
+echo ""
+echo "  Domain:       ${DOMAIN}$(_was "$PREV_DOMAIN" "$DOMAIN" "$PREV_DOMAIN")"
+echo "  Provider:     $(redact_provider "$PROVIDER_STR")$(_was "$PREV_PROVIDER_STR" "$PROVIDER_STR" "$(redact_provider "$PREV_PROVIDER_STR")")"
+echo "  Email:        ${_email:-admin@${DOMAIN} (default)}"
+echo "  Data root:    ${DATA_ROOT}"
+echo "  Update from:  ${TARBALL_URL}"
+[[ -n "$ENV_SRC" ]] && echo "  Auto-update:  $([[ "$_auto" == "false" ]] && echo "disabled" || echo "enabled")"
+if [[ "$WINDOWS_MODE" == true ]]; then
+  :
+elif [[ "$NEED_CLAIM" != true ]]; then
+  _login="$(env_get LOCAL_ADMIN_USER)"
+  echo "  Login:        already claimed${_login:+ (${_login})}"
+elif [[ -n "$CLAIM_PASSWORD" ]]; then
+  echo "  Login:        ${CLAIM_USER}, with the password you chose"
+elif [[ "$CLAIM_GENERATE" == true ]]; then
+  echo "  Login:        ${CLAIM_USER}, with a generated password shown once at the end"
+else
+  echo "  Login:        NOT CLAIMED — no password given; claim it later over SSH"
+fi
+if [[ -n "$USAGE_REPORT_CHOICE" ]]; then
+  echo "  Usage report: ${USAGE_REPORT_CHOICE}"
+elif [[ -n "$ENV_SRC" ]]; then
+  echo "  Usage report: $([[ "$(env_get MESH_USAGE_REPORT)" == off ]] && echo off || echo on)"
+fi
+echo ""
+unset -f _was
+unset _auto _email _login
+
+if [[ "$INTERACTIVE" == true ]]; then
+  _reply=""
+  ask_yes_no _reply "$([[ "$IS_UPDATE" == true ]] && echo "Update this installation?" || echo "Proceed?") [Y/n] " y || _reply=n
+  if [[ "$_reply" != y ]]; then
+    echo ""
+    echo "Aborted. Nothing was changed."
+    if [[ -n "$ENV_SRC" ]]; then
+      echo ""
+      echo "  To change the domain or provider, re-run with --domain / --provider."
+      echo "  To start over from scratch (this DELETES .env and every platform"
+      echo "  secret in it, so installed apps lose their credentials):"
+      echo "      sudo bash ${TEMPLATE_DIR}/uninstall.sh"
+    fi
+    exit 0
+  fi
+  unset _reply
+
+  # Hands-off from here. A remote run must survive its SSH session: ignore SIGHUP
+  # (children inherit the ignore, so the self-check and docker do too), stop
+  # reading the terminal, and copy everything to a log that can be followed from a
+  # new session. tee warns and carries on when the terminal goes away, so the log
+  # keeps filling. Nothing secret is printed past this point: the generated
+  # password, if any, goes to the terminal alone (see the summary at the end).
+  mkdir -p "$MESH_ROOT/log"
+  INSTALL_LOG="$MESH_ROOT/log/install-$(date +%Y%m%d-%H%M%S).log"
+  ( umask 077; : > "$INSTALL_LOG" )
+  trap '' HUP
+  exec < /dev/null
+  exec > >(tee -a "$INSTALL_LOG" --output-error=warn 2>/dev/null) 2>&1
+  TEE_PID=$!
+  # Let tee drain before the shell prompt comes back, on every exit path.
+  trap 'exec >&- 2>&-; wait "$TEE_PID" 2>/dev/null || true' EXIT
+  echo "[OK] Nothing else will be asked. If you get disconnected, the run carries on;"
+  echo "     follow it with: sudo tail -f ${INSTALL_LOG}"
+  echo ""
+fi
+[[ "$IS_UPDATE" == true ]] && echo "[..] Updating existing installation..."
 
 # 2. Create directories
 # APP_DIR now holds everything for this stack; the rest of the tree
@@ -764,6 +1017,7 @@ env_set MESH_TEMPLATE_URL "$TARBALL_URL"
 sed -i -E '/^MESH_UPDATE_CHANNEL=/d' "$ENV_FILE"
 [[ -n "$EMAIL_ARG" ]] && env_set EMAIL "$EMAIL_ARG"
 [[ -n "$PUBLIC_IP" ]] && env_set PUBLIC_IP "$PUBLIC_IP"
+[[ -n "$USAGE_REPORT_CHOICE" ]] && env_set MESH_USAGE_REPORT "$USAGE_REPORT_CHOICE"
 echo "[OK] .env written"
 
 # Take the stack down before the self-check brings it back up — but only when
@@ -809,9 +1063,9 @@ bash "$SCRIPTS_DIR/self-check.sh" --display || SELF_CHECK_RC=$?
 # has an app-wide password at all (the retired DEFAULT_PWD / APP_DEFAULT_PASSWORD).
 #
 # Skipped silently when the box is already claimed, which is what makes a re-run
-# to update ask nothing.
+# to update ask nothing. The username and password were collected up front (see
+# "Ask everything first"); nothing here prompts.
 # ---------------------------------------------------------------------------
-USER_MGR="$SCRIPTS_DIR/tools/authelia-user-manager.sh"
 CLAIM_RESULT=""
 CLAIMED_NOW=false
 
@@ -835,31 +1089,7 @@ if [[ "$SELF_CHECK_RC" -eq 0 && -x "$USER_MGR" ]]; then
   if "$USER_MGR" list 2>/dev/null | grep -q '"disabled":false'; then
     : # already claimed — nothing to do, and nothing to say
   else
-    # Username: flag > prompt > default 'admin'
-    if [[ -z "$CLAIM_USER" ]]; then
-      if ! prompt_line "Choose a username for this server's login [admin]: " CLAIM_USER; then
-        CLAIM_USER=""
-      fi
-    fi
     [[ -n "$CLAIM_USER" ]] || CLAIM_USER="admin"
-
-    # Password: flag > --generate > prompt (twice) > leave unclaimed
-    if [[ -n "$CLAIM_PASSWORD" ]]; then
-      :
-    elif [[ "$CLAIM_GENERATE" == true ]]; then
-      :
-    else
-      _p1=""; _p2=""
-      if prompt_secret "Choose a password (min 8 chars, blank to skip): " _p1 && [[ -n "$_p1" ]]; then
-        if prompt_secret "Repeat it: " _p2 && [[ "$_p1" == "$_p2" ]]; then
-          CLAIM_PASSWORD="$_p1"
-        else
-          echo "[!!] Passwords did not match — leaving this server unclaimed."
-        fi
-      fi
-      unset _p1 _p2
-    fi
-
     if [[ "$CLAIM_GENERATE" == true ]]; then
       CLAIM_RESULT="$("$USER_MGR" claim --generate "$CLAIM_USER" 2>&1)" && CLAIMED_NOW=true || true
     elif [[ -n "$CLAIM_PASSWORD" ]]; then
@@ -975,10 +1205,21 @@ if [[ "$SELF_CHECK_RC" -eq 0 ]]; then
     echo "  Login:    ${CLAIM_USER}"
     if [[ "$CLAIM_GENERATE" == true ]]; then
       # The ONLY time this password is ever shown. It is not stored anywhere in
-      # plaintext — only its argon2 digest reaches users_database.yml.
+      # plaintext — only its argon2 digest reaches users_database.yml. An
+      # interactive run copies its output to INSTALL_LOG, so there the password
+      # goes to the terminal alone, never through the log.
       _gen="$(printf '%s' "$CLAIM_RESULT" | sed -n 's/.*"password":"\([^"]*\)".*/\1/p')"
-      echo "  Password: ${_gen}"
-      echo "            (shown once and never stored — save it now)"
+      if [[ -z "${INSTALL_LOG:-}" ]]; then
+        echo "  Password: ${_gen}"
+        echo "            (shown once and never stored — save it now)"
+      elif { printf '  Password: %s\n            (shown once and never stored — save it now)\n' "$_gen" > /dev/tty; } 2>/dev/null; then
+        # The terminal has it; only the log needs to be told why it does not.
+        echo "  Password: generated — shown on the terminal only, never in this log" >> "$INSTALL_LOG"
+      else
+        echo "  Password: generated, but your terminal was gone by the end of the run,"
+        echo "            so it could not be shown. Set a new one over SSH with:"
+        echo "              sudo ${USER_MGR} set-password ${CLAIM_USER}"
+      fi
       unset _gen
     else
       echo "  Password: the one you just chose"
