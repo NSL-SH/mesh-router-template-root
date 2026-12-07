@@ -149,6 +149,16 @@ x-compose-app:
   category: pcs
   developer: NSL
   view: system
+  # The stack has no UI of its own: its bans, the fleet list, unban and the owner
+  # allowlist are Mesh Console's Protection page (tools/guard.sh verbs). The tile opens
+  # that page and nests under Mesh Router, whose UI it is. The page stays in the
+  # console on purpose: unban and allowlist writes need the console's host runner, and
+  # a web front end here would put privileges back into the stack that splits them.
+  # ${DOMAIN} is this stack's .env (deploy-stack.sh), as for Auth's console link.
+  parent: mesh
+  webui-host: mesh-console-${DOMAIN}
+  webui-scheme: https
+  webui-path: /protection
   lifecycle:
     stoppable: false
     uninstallable: false
