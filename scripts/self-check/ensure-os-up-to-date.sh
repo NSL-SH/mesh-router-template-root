@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keep the host OS and Docker CE patched (Yundera Trello #1072).
+# Keep the host OS and Docker CE patched.
 #
 # Debian: the box follows Debian stable (point releases, stable-updates and
 # -security) and Docker CE's `stable` channel within the majors held in
@@ -38,7 +38,7 @@ if [ -f /.dockerenv ]; then
 fi
 
 # What the box reports about its own updates, for an operator's uptime monitor
-# (Trello #1122): Maison serves it without a login at /status/os (OS_STATUS_FILE in
+# Maison serves it without a login at /status/os (OS_STATUS_FILE in
 # the maison stack). A word from a fixed list and the time of the check, nothing
 # else — Maison relays no other field and refuses any other word. See
 # library/docker.sh for what to do when it says new-major.

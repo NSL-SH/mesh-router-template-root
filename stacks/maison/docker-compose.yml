@@ -121,7 +121,7 @@ services:
       # (AppShield router.go), so this cannot be used to forge a user.
       #
       # status/os is the third: the host's OS-update state for Yundera's uptime
-      # monitor (Trello #1122), which has no login. Maison answers it with one word
+      # monitor, which has no login. Maison answers it with one word
       # from a fixed list and a timestamp, no versions (see OS_STATUS_FILE below).
       # AppShield reserves `health`, hence `status`.
       ALLOWED_PATHS: "manifest.webmanifest,icons,status/os"

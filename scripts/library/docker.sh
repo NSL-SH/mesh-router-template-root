@@ -15,7 +15,7 @@
 #
 # Docker patches a major only for a while after the next one ships, so a stale
 # pin slowly turns back into "no security updates". So every box watches for the
-# next major itself (Trello #1122): the nightly run compares the newest major in
+# next major itself: the nightly run compares the newest major in
 # Docker's apt index with the values below and writes the result to
 # data/os-updates/status.json, which Maison serves without a login at
 # https://maison-<box>/status/os (the bare domain only while Maison is the root
