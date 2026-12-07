@@ -3,6 +3,37 @@
 # in the database, expired and deleted ones included (CrowdSec keeps them 7 days). It
 # counts decisions, not incidents: one scan that trips 2-3 scenarios at once already
 # climbs to 8-16 h, which suits a scanner.
+#
+# Scenarios that judge on refused requests alone start lower: 15 min, x4 on each repeat
+# (15m, 1h, 4h, 16h, 64h, then 7 days). These count failed answers on ordinary paths,
+# which a real browser also collects (a signed-out admin page, a broken link, a client
+# whose session lapsed), so a first alert is weak evidence and a false one should cost a
+# person minutes, not hours (a 4 h ban on yunderalabs, 2026-12-07). A scanner keeps
+# coming back and reaches the 4 h rung on its third alert, the 7-day one on its sixth.
+# The other scenarios match what no browser sends (.env, phpinfo, SQLi, CVE payloads,
+# SSH failures) and keep the 4 h start below. Same decision count for both: an address
+# banned by either climbs on the next.
+#
+# A simulated alert (a stock scenario we replaced, simulation.yaml) records no decision:
+# a simulated decision is still a decision to GetDecisionsCount, so each incident would
+# climb the ladder twice, once for our scenario and once for the stock one beside it.
+# The alert itself stays in `cscli alerts list`, which is all simulation is kept for.
+name: nsl_simulated
+filters:
+  - Alert.Simulated != nil && Alert.Simulated == true
+on_success: break
+---
+name: nsl_ip_ban_refusals
+filters:
+  - >-
+    Alert.Remediation == true && Alert.GetScope() == "Ip" && Alert.GetScenario() in
+    ["nsl/http-admin-interface-probing", "nsl/http-crawl-non_statics", "crowdsecurity/http-probing"]
+decisions:
+  - type: ban
+    duration: 15m
+duration_expr: "GetDecisionsCount(Alert.GetValue()) >= 5 ? '168h' : ['15m', '1h', '4h', '16h', '64h'][GetDecisionsCount(Alert.GetValue())]"
+on_success: break
+---
 name: nsl_ip_ban
 filters:
   - Alert.Remediation == true && Alert.GetScope() == "Ip"

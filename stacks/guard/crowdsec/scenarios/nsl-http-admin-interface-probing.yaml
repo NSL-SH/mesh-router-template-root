@@ -1,0 +1,42 @@
+# nsl/http-admin-interface-probing: crowdsecurity/http-admin-interface-probing (hub v0.5),
+# counting 404s only. Installed by start.sh; the stock scenario runs in simulation beside
+# it (simulation.yaml), so it still shows what it would have banned.
+#
+# Why: the stock scenario counts 404 AND 403 on any path naming an admin interface
+# (admin_interfaces.txt: admin, ghost, wp-admin, ...), 3 distinct paths within ~10 s. A
+# web app's admin page checks its session on load with a burst of API calls, and to a
+# visitor not signed in to the app yet each one answers 403. Opening Ghost's /ghost/
+# logged out banned a user for 4 h (yunderalabs, 2026-12-07): 3 x 403 in one second,
+# after the page itself and its scripts had loaded with 200s. Probing is asking for what
+# is not there: a scanner collects 404s. A 403 says the path exists and refused this
+# request, which every signed-out admin UI does; attacking the login behind it is the
+# brute-force scenarios' job (failed logins), not this one's. On yunderalabs' alerts of
+# that week this keeps all 13 scanners the stock one caught and drops the one false ban.
+#
+# Unchanged from the stock scenario but the status condition.
+type: leaky
+name: nsl/http-admin-interface-probing
+description: "Detect generic HTTP admin interface probing (paths that do not exist)"
+filter: |
+  evt.Meta.service == 'http' and
+  evt.Meta.log_type in ['http_access-log', 'http_error-log'] and
+  evt.Meta.http_status == '404' and
+  any(File("admin_interfaces.txt"), { Lower(evt.Meta.http_path) contains #})
+groupby: evt.Meta.source_ip
+distinct: "evt.Meta.http_path"
+data:
+  - source_url: https://hub-data.crowdsec.net/web/admin_interfaces.txt
+    dest_file: admin_interfaces.txt
+    type: string
+capacity: 2
+leakspeed: "10s"
+blackhole: 1m
+labels:
+  confidence: 3
+  spoofable: 0
+  classification:
+    - attack.T1595
+  behavior: "http:scan"
+  label: "HTTP Admin Interface Probing"
+  service: http
+  remediation: true

@@ -24,7 +24,11 @@ ranges and `MESH_GUARD_EXEMPT`. Design: the PCS edge-protection study
 | `mesh/data/caddy/log/access.log` (`MESH_ACCESS_LOG`, which follows `MESH_GUARD`): request line, status, client IP, host; no headers | `crowdsecurity/caddy`, `base-http-scenarios`, `http-cve` |
 
 A ban lasts 4 h, doubling on each repeat within CrowdSec's 7-day memory, capped at 7 days
-(`crowdsec/profiles.yaml`).
+(`crowdsec/profiles.yaml`). The scenarios that judge on refused requests alone
+(`nsl/http-admin-interface-probing`, `nsl/http-crawl-non_statics`, `crowdsecurity/http-probing`)
+start at 15 min instead, x4 on each repeat (15 min, 1 h, 4 h, 16 h, 64 h, 7 days): a browser
+collects refusals too, so a false first ban costs minutes, and a scanner, which comes back,
+reaches 4 h on its third. A simulated alert records no decision, so it does not climb the ladder.
 
 **HTTP bans are for refused requests, never for successful ones**, as fail2ban's web jails and
 WAF rate rules do it. The one hub scenario that counted successes,
@@ -36,6 +40,15 @@ thresholds over requests answered anything but 200/204/206/304: 404s, 401/403s a
 which banned an owner on 2026-11-28) gets 200s and no longer counts; every scanner the stock
 scenario caught on that box did. Being an `nsl/` scenario, its bans stay on the box: the fleet
 report takes `crowdsecurity/*` only.
+
+**Probing is asking for what is not there.** `crowdsecurity/http-admin-interface-probing`
+counts 404 **and 403** on 3 distinct paths naming an admin interface (`admin`, `ghost`,
+`wp-admin`, ...) within ~10 s. A signed-out admin page checks its session on load with a burst
+of API calls, each answered 403: opening Ghost's `/ghost/` before signing in banned a user for
+4 h (yunderalabs, 2026-12-07). It runs in simulation too, replaced by
+`nsl/http-admin-interface-probing`, which counts 404s only; on that box's week of alerts it
+keeps all 13 scanners and drops the one false ban. Attacking the login behind a 403 is the
+brute-force scenarios' job. Its bans stay on the box as well.
 
 ## The fleet list
 
