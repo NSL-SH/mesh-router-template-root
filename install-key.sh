@@ -7,14 +7,17 @@
 # usual path: install.sh and the dashboard's install command are unchanged, and this script
 # ends by running that same install.sh. What it adds is the front:
 #
-#   1. Questions, all of them up front: the name you want, your email, the box login,
-#      then your owner key: 24 words (and a QR code) to write down, checked by retyping
-#      three of them. The key is made on this machine in a throwaway container and kept
-#      in memory only: never written to disk, never sent anywhere.
+#   1. Questions, all of them up front: a new owner key or one you already have, the name
+#      you want, your email, the box login. A new key is 24 words (and a QR code) to write
+#      down, checked by retyping three of them; it is made on this machine in a throwaway
+#      container. An existing key is typed in (its 24 words, or the dashboard-era key).
+#      Either way the key stays in memory only: never written to disk, never sent anywhere.
 #   2. A summary and ONE confirmation.
 #   3. Unattended: the name is claimed with a signature from the key (nothing else proves
 #      ownership; there is no account), the box's PROVIDER_STR is derived from it, the key
-#      is forgotten, and install.sh --provider … --domain … --yes does the rest.
+#      is forgotten, and install.sh --provider … --domain … --yes does the rest. With an
+#      existing key that already owns the name (reinstall, new machine), nothing is claimed:
+#      the key signs a PROVIDER_STR for that name, checked by the server before going on.
 #
 # The 24 words are the only way to rotate the key (if the box is compromised), release
 # or move the domain: `docker run --rm -it ghcr.io/nsl-sh/nsl-cli help`.
@@ -31,6 +34,7 @@
 #                     only branch whose install.sh takes the password from the environment yet)
 #   --name <label>    the name wanted (alice for alice.nsl.sh); asked when missing
 #   --email <addr>    passed to install.sh --email; asked when missing (blank = its default)
+#   --existing-key    use a key you already have (skips the new-or-existing question)
 #   --help
 set -euo pipefail
 
@@ -38,10 +42,11 @@ BACKEND="https://nsl.sh"
 CHANNEL="main"
 NAME=""
 EMAIL=""
+KEY_MODE=""   # new | existing
 NSL_CLI_IMAGE="${NSL_CLI_IMAGE:-ghcr.io/nsl-sh/nsl-cli:2.1.1}"
 TEMPLATE_CDN="https://cdn.jsdelivr.net/gh/yundera/mesh-router-template-root"
 
-usage() { sed -n '2,36p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true; exit "${1:-0}"; }
+usage() { sed -n '2,38p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true; exit "${1:-0}"; }
 
 need_value() { [[ $# -ge 2 && -n "$2" ]] || { echo "Error: $1 requires a value" >&2; exit 1; }; }
 while [[ $# -gt 0 ]]; do
@@ -50,6 +55,7 @@ while [[ $# -gt 0 ]]; do
     --channel) need_value "$@"; CHANNEL="$2"; shift 2 ;;
     --name)    need_value "$@"; NAME="$2"; shift 2 ;;
     --email)   need_value "$@"; EMAIL="$2"; shift 2 ;;
+    --existing-key) KEY_MODE=existing; shift ;;
     --help|-h) usage 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
   esac
@@ -75,22 +81,59 @@ SERVER_DOMAIN="$(curl -fsS --max-time 15 "$API/version" | sed -n 's/.*"serverDom
 [[ -n "$SERVER_DOMAIN" ]] || die "$API/version did not say which domain it serves"
 
 # answers, set by ask/ask_secret through printf -v
-p1="" p2="" w="" ok=""
+p1="" p2="" w="" ok="" choice=""
 ask() { local __v="$1" reply; printf '%s' "$2" > /dev/tty; IFS= read -r reply < /dev/tty || exit 1; printf -v "$__v" '%s' "$reply"; }
 ask_secret() {
   local __v="$1" reply
-  printf '%s' "$2" > /dev/tty
+  # echo off BEFORE the prompt: input typed or pasted right after it is never shown
   stty -echo < /dev/tty 2>/dev/null || true
+  printf '%s' "$2" > /dev/tty
   IFS= read -r reply < /dev/tty || { stty echo < /dev/tty 2>/dev/null || true; exit 1; }
   stty echo < /dev/tty 2>/dev/null || true
   printf '\n' > /dev/tty
   printf -v "$__v" '%s' "$reply"
 }
 
+nsl() { docker run --rm -i "$NSL_CLI_IMAGE" "$@"; }
+json_field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+
 echo "=== nsl.sh box install with an owner key ($SERVER_DOMAIN) ==="
-echo ""
+echo "Getting the key tool…"
+docker pull -q "$NSL_CLI_IMAGE" >/dev/null || die "cannot pull $NSL_CLI_IMAGE"
 
 # --- 1. questions -------------------------------------------------------------
+# The owner key proves the domain is yours: there is no account.
+WORDS="" KEY_ID="" KEY_DOMAIN=""
+if [[ -z "$KEY_MODE" ]]; then
+  echo ""
+  echo "Your OWNER KEY proves the domain is yours: there is no account."
+  echo "  1) make a new key (first box)"
+  echo "  2) I already have one (its 24 words, or the key from the nsl.sh dashboard)"
+  while :; do
+    ask choice "Choice [1]: "
+    case "${choice:-1}" in 1) KEY_MODE=new; break ;; 2) KEY_MODE=existing; break ;; esac
+  done
+fi
+if [[ $KEY_MODE == existing ]]; then
+  while :; do
+    ask_secret WORDS "Your key (hidden; type or paste it, then Enter): "
+    # words: any case and spacing; a dashboard-era key is one base36 word, case kept
+    WORDS="$(printf '%s' "$WORDS" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//')"
+    [[ "$WORDS" == *' '* ]] && WORDS="$(printf '%s' "$WORDS" | tr 'A-Z' 'a-z')"
+    KEY_ID="$(printf '%s' "$WORDS" | nsl recover --json 2>/dev/null | json_field userid || true)"
+    [[ -n "$KEY_ID" ]] && break
+    echo "  That is not a valid key (24 words from the nsl list, or a dashboard key). Again."
+  done
+  # a key that claimed its name with this installer: suggest that name
+  KEY_DOMAIN="$(curl -sS --max-time 15 "$API/domain/$KEY_ID" | json_field domainName || true)"
+  echo "  Key accepted.$( [[ -n "$KEY_DOMAIN" ]] && printf ' It owns %s.%s.' "$KEY_DOMAIN" "$SERVER_DOMAIN")"
+  [[ -z "$NAME" && -n "$KEY_DOMAIN" ]] && NAME="$KEY_DOMAIN"
+fi
+echo ""
+
+# The name. With an existing key a taken name may be the key's own (reinstall, new
+# machine): then nothing is claimed, the key signs the box's PROVIDER_STR for it.
+REUSE=false PROVIDER_STR=""
 while :; do
   [[ -n "$NAME" ]] || ask NAME "Name for this box (you get <name>.$SERVER_DOMAIN): "
   NAME="$(printf '%s' "$NAME" | tr 'A-Z' 'a-z')"
@@ -98,8 +141,26 @@ while :; do
     echo "  Lowercase letters and digits only (63 at most)."; NAME=""; continue
   fi
   avail="$(curl -sS --max-time 15 "$API/available/$NAME" || true)"
-  if [[ "$avail" == *'"available":true'* ]]; then break; fi
-  echo "  $NAME.$SERVER_DOMAIN is not available$( [[ "$avail" == *message* ]] && printf ': %s' "$(printf '%s' "$avail" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p')")."
+  if [[ "$avail" == *'"available":true'* ]]; then
+    if [[ -n "$KEY_DOMAIN" ]]; then
+      echo "  This key already owns $KEY_DOMAIN.$SERVER_DOMAIN (one name per key): use that name, or a new key."
+      NAME=""; continue
+    fi
+    break
+  fi
+  if [[ $KEY_MODE == existing ]]; then
+    owner="$(curl -sS --max-time 15 "$API/resolve/v2/$NAME" | json_field userId || true)"
+    if [[ -n "$owner" ]]; then
+      str="$(printf '%s' "$WORDS" | nsl provider-str --backend "$BACKEND" --userid "$owner" 2>/dev/null || true)"
+      sig="${str##*,}"
+      if [[ -n "$sig" && "$(curl -sS --max-time 15 "$API/verify/$owner/$sig" || true)" == *"\"domainName\":\"$NAME\""* ]]; then
+        REUSE=true PROVIDER_STR="$str"
+        echo "  $NAME.$SERVER_DOMAIN is yours: this box takes it over (nothing new is claimed)."
+        break
+      fi
+    fi
+  fi
+  echo "  $NAME.$SERVER_DOMAIN is not available$( [[ "$avail" == *message* ]] && printf ': %s' "$(printf '%s' "$avail" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p' | sed 's/\.$//')")."
   NAME=""
 done
 DOMAIN="$NAME.$SERVER_DOMAIN"
@@ -130,10 +191,9 @@ while :; do
 done
 unset p1 p2
 
+if [[ $KEY_MODE == new ]]; then
 echo ""
-echo "Now your OWNER KEY. It proves this domain is yours: there is no account."
-echo "Have a pen ready (or your phone, for the QR code). Getting the key tool…"
-docker pull -q "$NSL_CLI_IMAGE" >/dev/null || die "cannot pull $NSL_CLI_IMAGE"
+echo "Now your new OWNER KEY. Have a pen ready (or your phone, for the QR code)."
 KEYJSON="$(docker run --rm "$NSL_CLI_IMAGE" keygen --json 2>/dev/tty)" || die "key generation failed"
 WORDS="$(printf '%s' "$KEYJSON" | sed -n 's/.*"words":"\([a-z ]*\)".*/\1/p')"
 unset KEYJSON
@@ -162,10 +222,17 @@ for pos in "${positions[@]}"; do
 done
 unset w
 printf '\033[2J\033[H' > /dev/tty  # clear the words off the screen
+fi
 
 # --- 2. summary + one confirmation -------------------------------------------
 echo "=== Summary ==="
-echo "  Domain:   $DOMAIN (claimed with your owner key on $BACKEND)"
+if [[ $REUSE == true ]]; then
+  echo "  Domain:   $DOMAIN (already yours: existing key, nothing claimed)"
+  [[ "$(curl -sS --max-time 15 "$API/resolve/v2/$NAME" || true)" == *'"source"'* ]] \
+    && echo "            ⚠ it is online now: stop the other box first, or both answer for it."
+else
+  echo "  Domain:   $DOMAIN (claimed with your $KEY_MODE owner key on $BACKEND)"
+fi
 echo "  Email:    ${EMAIL:-admin@$DOMAIN}"
 echo "  Login:    $CLAIM_USER ($([[ $GENERATE == true ]] && echo "password generated and shown at the end" || echo "password set"))"
 echo "  Channel:  $CHANNEL (template updates)"
@@ -175,12 +242,14 @@ ask ok "Install now? Nothing is asked after this. [y/N] "
 
 # --- 3. unattended ------------------------------------------------------------
 trap '' HUP
-echo "Claiming $DOMAIN…"
-CLAIM="$(printf '%s' "$WORDS" | docker run --rm -i "$NSL_CLI_IMAGE" claim "$NAME" --backend "$BACKEND" --json)" \
-  || die "claiming $DOMAIN failed (see above). Nothing was installed; your words are still valid, run this again."
+if [[ $REUSE != true ]]; then
+  echo "Claiming $DOMAIN…"
+  CLAIM="$(printf '%s' "$WORDS" | nsl claim "$NAME" --backend "$BACKEND" --json)" \
+    || die "claiming $DOMAIN failed (see above). Nothing was installed; your key is still valid, run this again."
+  PROVIDER_STR="$(printf '%s' "$CLAIM" | json_field providerStr)"
+  [[ -n "$PROVIDER_STR" ]] || die "the claim returned no provider string"
+fi
 unset WORDS W
-PROVIDER_STR="$(printf '%s' "$CLAIM" | sed -n 's/.*"providerStr":"\([^"]*\)".*/\1/p')"
-[[ -n "$PROVIDER_STR" ]] || die "the claim returned no provider string"
 echo "[OK] $DOMAIN is yours."
 
 args=(--provider "$PROVIDER_STR" --domain "$DOMAIN" --claim-user "$CLAIM_USER" --yes)
