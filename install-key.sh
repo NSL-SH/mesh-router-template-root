@@ -9,10 +9,10 @@
 #
 #   1. Questions, all of them up front: a new owner key or one you already have, the name
 #      you want, your email, the box login. A new key is 24 words (and a QR code) to write
-#      down, checked by retyping three of them; it is made on this machine in a throwaway
+#      down before the screen is cleared; it is made on this machine in a throwaway
 #      container. An existing key is typed in (its 24 words, or the dashboard-era key).
 #      Either way the key stays in memory only: never written to disk, never sent anywhere.
-#   2. A summary and ONE confirmation.
+#   2. A summary, then Enter to go on.
 #   3. Unattended: the name is claimed with a signature from the key (nothing else proves
 #      ownership; there is no account), the box's PROVIDER_STR is derived from it, the key
 #      is forgotten, and install.sh --provider … --domain … --yes does the rest. With an
@@ -36,6 +36,9 @@
 #   --email <addr>    passed to install.sh --email; asked when missing (blank = its default)
 #   --existing-key    use a key you already have (skips the new-or-existing question)
 #   --help
+# The whole script is one { … } block: bash reads all of it before running any of it, so a
+# file replaced while it runs, or a curl | bash cut short, cannot run half a script.
+{
 set -euo pipefail
 
 BACKEND="https://nsl.sh"
@@ -81,7 +84,8 @@ SERVER_DOMAIN="$(curl -fsS --max-time 15 "$API/version" | sed -n 's/.*"serverDom
 [[ -n "$SERVER_DOMAIN" ]] || die "$API/version did not say which domain it serves"
 
 # answers, set by ask/ask_secret through printf -v
-p1="" p2="" w="" ok="" choice=""
+# shellcheck disable=SC2034  # ok only waits for Enter
+p1="" p2="" ok="" choice=""
 ask() { local __v="$1" reply; printf '%s' "$2" > /dev/tty; IFS= read -r reply < /dev/tty || exit 1; printf -v "$__v" '%s' "$reply"; }
 ask_secret() {
   local __v="$1" reply
@@ -200,27 +204,8 @@ unset KEYJSON
 read -r -a W <<<"$WORDS"
 [[ ${#W[@]} -eq 24 ]] || die "key generation returned no words"
 
-# check they were written down: three positions, retyped
-declare -A picked=()
-while [[ ${#picked[@]} -lt 3 ]]; do picked[$((RANDOM % 24 + 1))]=1; done
-mapfile -t positions < <(printf '%s\n' "${!picked[@]}" | sort -n)
-echo "Check: type the words you wrote down at these positions."
-for pos in "${positions[@]}"; do
-  tries=0
-  while :; do
-    ask w "  word #$pos: "
-    [[ "$(printf '%s' "$w" | tr 'A-Z' 'a-z' | tr -d ' ')" == "${W[$((pos - 1))]}" ]] && break
-    tries=$((tries + 1))
-    if [[ $tries -ge 3 ]]; then
-      echo "  Not matching. Here is the key again:"
-      printf '%s' "$WORDS" | docker run --rm -i "$NSL_CLI_IMAGE" show 2>/dev/tty || true
-      tries=0
-    else
-      echo "  That is not word #$pos."
-    fi
-  done
-done
-unset w
+# no retype check: the words are on screen anyway, so it would only test copying
+ask ok "Written them down (or scanned the QR code)? Press Enter to go on; the screen is cleared. "
 printf '\033[2J\033[H' > /dev/tty  # clear the words off the screen
 fi
 
@@ -237,8 +222,7 @@ echo "  Email:    ${EMAIL:-admin@$DOMAIN}"
 echo "  Login:    $CLAIM_USER ($([[ $GENERATE == true ]] && echo "password generated and shown at the end" || echo "password set"))"
 echo "  Channel:  $CHANNEL (template updates)"
 echo ""
-ask ok "Install now? Nothing is asked after this. [y/N] "
-[[ "$ok" =~ ^[Yy] ]] || { echo "Cancelled: nothing was claimed or changed."; exit 1; }
+ask ok "Press Enter to install (Ctrl+C to cancel: nothing is claimed yet). Nothing is asked after this. "
 
 # --- 3. unattended ------------------------------------------------------------
 trap '' HUP
@@ -262,3 +246,5 @@ trap 'rm -f "$INSTALLER"' EXIT
 curl -fsSL "$TEMPLATE_CDN@$CHANNEL/install.sh" -o "$INSTALLER" || die "cannot download install.sh"
 # the password goes through the environment, not argv (visible in ps)
 MESH_CLAIM_PASSWORD="$CLAIM_PASSWORD" bash "$INSTALLER" "${args[@]}"
+exit
+}
