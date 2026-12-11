@@ -38,7 +38,7 @@ BACKEND="https://nsl.sh"
 CHANNEL="main"
 NAME=""
 EMAIL=""
-NSL_CLI_IMAGE="${NSL_CLI_IMAGE:-ghcr.io/nsl-sh/nsl-cli:2.1.0}"
+NSL_CLI_IMAGE="${NSL_CLI_IMAGE:-ghcr.io/nsl-sh/nsl-cli:2.1.1}"
 TEMPLATE_CDN="https://cdn.jsdelivr.net/gh/yundera/mesh-router-template-root"
 
 usage() { sed -n '2,36p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true; exit "${1:-0}"; }
