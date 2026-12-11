@@ -271,11 +271,11 @@ only follows migrations it allocated, so a route that moves to an unknown IP is
 ignored. The retired source holds its route, and deleting the old PCS stays a
 dashboard action. Full user control over the nsl.sh account is future work.
 
-## Planned: sealed targets
+## Sealed targets
 
-> Proposal 2026-12-11, not implemented. Generic `migrate.sh` changes; the Yundera control plane
-> that uses them (a signed migration order instead of the support key) is
-> `pcs-orchestrator/doc/provider-migration.md`.
+> Implemented 2026-12-11 in `migrate.sh` (`--host-key`, `target_sealed`, `r_release_account`),
+> not yet run on real boxes. The Yundera control plane that uses them (a signed migration order
+> instead of the support key) is `pcs-orchestrator/doc/provider-migration.md`.
 
 When someone else prepares the target (an operator, a hosting control plane), the source
 needs to know who else can still get in before it sends its data. Three changes, all useful to a
@@ -287,10 +287,12 @@ FOSS user too:
 | `target_sealed` preflight check | over the migration account, with sudo: `/root/.ssh/authorized_keys` empty or absent; no `authorized_keys` on the target other than the migration account's, which holds only this box's key; `sshd -T` reports `passwordauthentication no`. A **warning** by default (a FOSS user's own server usually keeps their root key); a **failure** when `MIGRATE_REQUIRE_SEALED_TARGET=1`, which template-root sets on a PCS. |
 | Release the target account | in `finish()`, after a `done` run has copied the log to the target, and never earlier (a rollback after `cutover` still needs SSH to the target): remove the account's sudoers entry and `authorized_keys`, then lock it. The target is left with no account that this box's key opens, so a source that still exists (stopped, waiting for deletion) holds no way into it. Skipped with `MIGRATE_KEEP_TARGET_ACCOUNT=1`, for a user who wants to keep the account. |
 
-What the account was called and where its sudoers entry lives is read on the target
-(`sudo -l`, `/etc/sudoers.d/`), not assumed: the target only has to meet the requirements, so
-`migration` and `99-migration` are a convention, not a contract. The script removes only the drop-in
-that names the account; an account granted sudo some other way is reported, not changed.
+The account is the one in `--to`, and its sudo rule is found by content, not by name: the target
+only has to meet the requirements, so `migration` and `99-migration` are a convention, not a
+contract. A drop-in in `/etc/sudoers.d/` whose rules are all for that account is removed; one that
+also grants something to another account is kept and logged (`KEPT:`). Sudo granted another way
+(the `sudo` group, `/etc/sudoers`) is left alone. Either way the account is locked with an empty
+`authorized_keys`, so nothing can log in as it.
 
 ## Later: backend handover and restore
 

@@ -2,8 +2,8 @@
 # migrate.sh - move this box (domain, apps and data) onto another machine.
 #
 #   migrate.sh key                                   print this box's migration public key
-#   migrate.sh preflight --to user@host [--json]     check the target, change nothing
-#   migrate.sh start --to user@host [--status-url URL]
+#   migrate.sh preflight --to user@host [--host-key KEY] [--json]   check the target, change nothing
+#   migrate.sh start --to user@host [--host-key KEY] [--status-url URL]
 #   migrate.sh status | log [-f] | cancel
 #
 # Run as root on the box being migrated away from (the SOURCE). The design and
@@ -31,6 +31,15 @@
 #                              mesh one (an operator's own template)
 #   MIGRATE_HOLD_LOCKS         extra flock files to hold for the whole run, so an
 #                              operator's own nightly self-check skips meanwhile
+#   MIGRATE_REQUIRE_SEALED_TARGET=1  refuse a target that someone else can still log
+#                              in to (root keys, other accounts' keys, password
+#                              login); without it that is only a warning
+#   MIGRATE_KEEP_TARGET_ACCOUNT=1    keep the target's migration account after a
+#                              successful run (it is released by default)
+#
+# --host-key: the target's SSH host public key ("ssh-ed25519 AAAA..."), when whoever
+# prepared the target knows it. The run then trusts only that key instead of the
+# first one it sees.
 #
 # STATE: $MESH_ROOT/data/migrate/ - the key, status.json, migrate.log, the cancel
 # flag. Never copied to the target; the log and final status are, at the end, under
@@ -51,11 +60,12 @@ CMD="${1:-}"
 [ -n "$CMD" ] || usage
 shift
 
-TARGET="" STATUS_URL="" RUN_ID="" JSON=0 FOLLOW=0
+TARGET="" STATUS_URL="" RUN_ID="" HOST_KEY="" JSON=0 FOLLOW=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --to)          TARGET="${2:-}"; shift 2 ;;
         --status-url)  STATUS_URL="${2:-}"; shift 2 ;;
+        --host-key)    HOST_KEY="${2:-}"; shift 2 ;;
         --id)          RUN_ID="${2:-}"; shift 2 ;;
         --json)        JSON=1; shift ;;
         -f|--follow)   FOLLOW=1; shift ;;
@@ -77,6 +87,11 @@ parse_target() {
 }
 if [ -n "$STATUS_URL" ] && ! [[ "$STATUS_URL" =~ ^https://[^[:space:]\"\'\`\$\\]+$ ]]; then
     echo "invalid status URL: must be https:// with no spaces or quotes" >&2
+    exit 2
+fi
+# A host public key: type and base64 only, no comment, no options.
+if [ -n "$HOST_KEY" ] && ! [[ "$HOST_KEY" =~ ^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa)\ [A-Za-z0-9+/]{40,1000}={0,3}$ ]]; then
+    echo "invalid host key: expected '<type> <base64>'" >&2
     exit 2
 fi
 if [ -n "$RUN_ID" ] && ! [[ "$RUN_ID" =~ ^[0-9]{8}-[0-9]{6}$ ]]; then
@@ -105,8 +120,11 @@ mkdir -p "$MIG_DIR"
 chmod 755 "$MIG_DIR"
 LOG_FILE="$MIG_DIR/migrate.log"
 
+# With --host-key the target's key is written to known_hosts at preflight and
+# nothing else is accepted; without it, the first key seen is pinned for the run.
+if [ -n "$HOST_KEY" ]; then HOST_KEY_CHECKING=yes; else HOST_KEY_CHECKING=accept-new; fi
 SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes
-          -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN_HOSTS"
+          -o "StrictHostKeyChecking=$HOST_KEY_CHECKING" -o "UserKnownHostsFile=$KNOWN_HOSTS"
           -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
 
 # =============================================================================
@@ -201,7 +219,7 @@ remote_cmd() {
 
 # Facts preflight needs, as key=value lines.
 r_probe() {
-    local data_root="$1" d entries
+    local data_root="$1" ssh_user="$2" d entries name home f n other=""
     # shellcheck disable=SC1091
     . /etc/os-release 2>/dev/null || true
     echo "os=${ID:-unknown}"
@@ -214,6 +232,47 @@ r_probe() {
     while [ ! -d "$d" ]; do d="$(dirname "$d")"; done
     echo "avail=$(df -B1 --output=avail "$d" | tail -n1 | tr -d ' ')"
     echo "epoch=$(date +%s)"
+    # Who else can log in (target_sealed). Comment and blank lines do not count.
+    n=0
+    for f in /root/.ssh/authorized_keys /root/.ssh/authorized_keys2; do
+        [ -f "$f" ] && n=$(( n + $(grep -cvE '^[[:space:]]*(#|$)' "$f" || true) ))
+    done
+    echo "root_keys=$n"
+    while IFS=: read -r name _ _ _ _ home _; do
+        [ "$name" = root ] && continue
+        { [ -n "$home" ] && [ -d "$home/.ssh" ]; } || continue
+        n=0
+        for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
+            [ -f "$f" ] && n=$(( n + $(grep -cvE '^[[:space:]]*(#|$)' "$f" || true) ))
+        done
+        if [ "$name" = "$ssh_user" ]; then echo "own_keys=$n"
+        elif [ "$n" -gt 0 ]; then other+="$name:$n "
+        fi
+    done < <(getent passwd)
+    echo "other_keys=${other% }"
+    echo "pwauth=$(sshd -T 2>/dev/null | awk '$1=="passwordauthentication"{print $2}')"
+    echo "kbdauth=$(sshd -T 2>/dev/null | awk '$1=="kbdinteractiveauthentication"{print $2}')"
+    echo "akc=$(sshd -T 2>/dev/null | awk '$1=="authorizedkeyscommand"{print $2}')"
+}
+
+# Release the migration account after a successful run: drop its sudoers drop-in,
+# empty its authorized_keys and lock it, so the old box's key opens nothing here.
+# A drop-in that also grants something to another account is kept and reported.
+r_release_account() {
+    local user="$1" home f
+    { [ -n "$user" ] && [ "$user" != root ]; } || return 1
+    for f in /etc/sudoers.d/*; do
+        [ -f "$f" ] || continue
+        grep -qE "^[[:space:]]*${user}[[:space:]]" "$f" || continue
+        if grep -vE '^[[:space:]]*(#|$)' "$f" | grep -vE "^[[:space:]]*${user}[[:space:]]" >/dev/null; then
+            echo "KEPT: $f also has rules for other accounts"
+        else
+            rm -f "$f"
+        fi
+    done
+    home="$(getent passwd "$user" | cut -d: -f6)"
+    if [ -n "$home" ] && [ -f "$home/.ssh/authorized_keys" ]; then : > "$home/.ssh/authorized_keys"; fi
+    usermod -L -s /usr/sbin/nologin "$user"
 }
 
 # Install Docker from the copied template, then pull every project's images
@@ -328,10 +387,14 @@ run_preflight() {
     fi
     check key ok "$(cut -d' ' -f1,3 "$KEY.pub")"
 
-    # Target IPs are recycled by cloud providers: pin the host key per run.
+    # Target IPs are recycled by cloud providers: pin the host key per run, to the
+    # one we were given if any (port 22: a bare host, IPv6 included).
     rm -f "$KNOWN_HOSTS"
+    [ -z "$HOST_KEY" ] || printf '%s %s\n' "$TARGET_HOST" "$HOST_KEY" >"$KNOWN_HOSTS"
     if ! out="$(ssh_target 30 true 2>&1 </dev/null)"; then
-        if [[ "$out" == *"Permission denied"* ]]; then
+        if [[ "$out" == *"verification failed"* || "$out" == *"IDENTIFICATION HAS CHANGED"* ]]; then
+            check target_ssh fail "$TARGET_HOST does not present the host key this migration was given"
+        elif [[ "$out" == *"Permission denied"* ]]; then
             check target_ssh fail "$TARGET_USER@$TARGET_HOST does not accept this box's migration key"
         else
             check target_ssh fail "Cannot reach $TARGET_USER@$TARGET_HOST over SSH: $(echo "$out" | tail -n1)"
@@ -346,7 +409,7 @@ run_preflight() {
     fi
     check target_sudo ok "Passwordless sudo"
 
-    if ! out="$(remote_fn 60 r_probe "${DATA_ROOT:-/DATA}" 2>/dev/null)"; then
+    if ! out="$(remote_fn 60 r_probe "${DATA_ROOT:-/DATA}" "$TARGET_USER" 2>/dev/null)"; then
         check target_probe fail "Could not inspect the target"
         return
     fi
@@ -387,6 +450,24 @@ run_preflight() {
     local skew=$(( ${T[epoch]:-0} - $(date +%s) )); skew=${skew#-}
     if [ "$skew" -lt 60 ]; then check target_clock ok "Clocks agree (${skew}s)"
     else check target_clock fail "Clocks differ by ${skew}s; fix NTP on one of the boxes"; fi
+
+    # Sealed: nobody but this box can still log in to the target. The data is
+    # about to land there, so whoever prepared the machine should hold no key.
+    local issues=() rk ok level
+    rk="${T[root_keys]//[^0-9]/}"; ok="${T[own_keys]//[^0-9]/}"
+    [ "${rk:-0}" -eq 0 ] || issues+=("root accepts $rk key(s)")
+    [ -z "${T[other_keys]:-}" ] || issues+=("other accounts accept keys (${T[other_keys]})")
+    [ "${ok:-0}" -le 1 ] || issues+=("$TARGET_USER accepts $ok keys, not only this box's")
+    [ "${T[pwauth]:-}" = "no" ] || issues+=("password login is ${T[pwauth]:-not off}")
+    [ "${T[kbdauth]:-no}" = "no" ] || issues+=("keyboard-interactive login is on")
+    [ "${T[akc]:-none}" = "none" ] || issues+=("sshd has an AuthorizedKeysCommand")
+    if [ "${#issues[@]}" -eq 0 ]; then
+        check target_sealed ok "Only this box's key opens the target"
+    else
+        level=warn; [ "${MIGRATE_REQUIRE_SEALED_TARGET:-0}" = "1" ] && level=fail
+        local msg; msg="$(printf '%s; ' "${issues[@]}")"
+        check target_sealed "$level" "Others can still log in to the target: ${msg%; }"
+    fi
 }
 
 preflight_failed() {
@@ -700,6 +781,15 @@ finish() {
             && tar -C "$MIG_DIR" -cf - migrate.log status.json \
                | ssh "${SSH_OPTS[@]}" "$TARGET_USER@$TARGET_HOST" "sudo -n tar -C $(printf '%q' "$MIG_DIR/arrived") -xf -" \
             || log_warn "Could not copy the migration record to the target"
+        # Last, since it closes the door this run came in by (a rollback after
+        # cutover still needs it, so never earlier).
+        if [ "${MIGRATE_KEEP_TARGET_ACCOUNT:-0}" = "1" ] || [ "$TARGET_USER" = "root" ]; then
+            log_info "Kept $TARGET_USER on the target"
+        elif remote_fn 60 r_release_account "$TARGET_USER" >>"$LOG_FILE" 2>&1; then
+            log_info "Released $TARGET_USER on the target: this box's key no longer opens it"
+        else
+            log_warn "Could not release $TARGET_USER on the target; remove its key and sudo rule by hand"
+        fi
         log_success "=== Migration completed successfully ==="
     else
         log_error "=== Migration completed with failures ==="
@@ -805,7 +895,7 @@ case "$CMD" in
         STARTED_AT="$(now_iso)"
         write_status
         systemd-run --quiet --collect --unit="$UNIT" /bin/bash "$SELF" run --id "$RUN_ID" --to "$TARGET" \
-            ${STATUS_URL:+--status-url "$STATUS_URL"}
+            ${STATUS_URL:+--status-url "$STATUS_URL"} ${HOST_KEY:+--host-key "$HOST_KEY"}
         echo "Migration $RUN_ID started: follow it with 'migrate.sh log -f' or in mesh-console"
         ;;
     run)
