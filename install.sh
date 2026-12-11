@@ -161,6 +161,10 @@ while [[ $# -gt 0 ]]; do
     *)           echo "Unknown option: $1"; usage ;;
   esac
 done
+# The password may also come from the environment (install-key.sh passes it so), which
+# keeps it out of the process list; the flag wins.
+[[ -n "$CLAIM_PASSWORD" ]] || CLAIM_PASSWORD="${MESH_CLAIM_PASSWORD:-}"
+unset MESH_CLAIM_PASSWORD
 
 # Everything below reads and writes under /DATA, and the discovery step needs to
 # read a root-owned .env, so the privilege check comes before it.
