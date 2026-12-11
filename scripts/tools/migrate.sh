@@ -769,12 +769,15 @@ push_loop() {
 
 finish() {
     FINISHED_AT="$(now_iso)"
-    write_status
+    # Stop the push loop before the final phase reaches the status file: a
+    # provider promotes the target on the `done` push and may stop this box at
+    # once, so everything a done run still does on the target (its record, the
+    # account release) must happen before anyone is told it is done.
     if [ -n "$PUSH_PID" ]; then
         kill "$PUSH_PID" 2>/dev/null || true
-        curl -fsS --max-time 8 --proto '=https' -H 'Content-Type: application/json' \
-            --data-binary @"$STATUS_FILE" "$STATUS_URL" >/dev/null 2>&1 || true
+        wait "$PUSH_PID" 2>/dev/null || true
     fi
+    write_status
     if [ "$PHASE" = "done" ]; then
         # The target keeps the record of how it arrived.
         remote_cmd 60 mkdir -p "$MIG_DIR/arrived" >/dev/null 2>&1 \
@@ -793,6 +796,10 @@ finish() {
         log_success "=== Migration completed successfully ==="
     else
         log_error "=== Migration completed with failures ==="
+    fi
+    if [ -n "$PUSH_PID" ]; then
+        curl -fsS --max-time 8 --proto '=https' -H 'Content-Type: application/json' \
+            --data-binary @"$STATUS_FILE" "$STATUS_URL" >/dev/null 2>&1 || true
     fi
 }
 
