@@ -17,7 +17,7 @@ trap 'echo "[FAIL] uninstall.sh line $LINENO exited $?" >&2' ERR
 # /DATA/AppData/<other apps>).
 #
 # Usage:
-#   curl -fsSL https://nsl.sh/dashboard/uninstall.sh | sudo bash -s -- --yes
+#   curl -fsSL https://nsl.sh/manage/uninstall.sh | sudo bash -s -- --yes
 #   sudo bash uninstall.sh [--yes] [--data-root /DATA]
 
 APP_DIR="/DATA/AppData/mesh"   # everything for this stack

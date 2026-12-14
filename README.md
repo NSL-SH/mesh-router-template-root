@@ -120,12 +120,20 @@ Promote dev → users by merging `main` into `stable`.
 
 ## Publishing updates
 
-The dashboard's install command curls `install.sh` from jsDelivr — `@stable` by default
-(the dashboard's `TEMPLATE_REPO_URL` config selects the ref it serves):
+The public install command is a short link on the zone's apex:
 
+```bash
+curl -fsSL https://nsl.sh/manage/install.sh | bash          # stable (default)
+curl -fsSL https://nsl.sh/manage/stable/install.sh | bash   # same, channel spelled out
+curl -fsSL https://nsl.sh/manage/main/install.sh | bash     # dev channel
 ```
-https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/install.sh
-```
+
+`/manage/[stable/|main/]{install.sh,install.ps1,uninstall.sh}` is a 302, served by the landing-page
+nginx (`mesh-router-inojob/landing-page` on staging = `inojob.com/manage/...`), to
+`https://raw.githubusercontent.com/nsl-sh/mesh-router-template-root/<channel>/<file>` (`curl -L` and
+`irm` follow it). Other channels or files are a 404. The old `nsl.sh/dashboard/{install.sh,install.ps1,uninstall.sh}`
+paths, served by the retired mesh-dashboard, redirect to `stable` the same way. GitHub raw caches for
+about 5 minutes, so the short links need no purge.
 
 `install.sh` no longer fetches individual files from the CDN. It downloads the whole repo as a channel tarball from GitHub, lays down `docker-compose.yml` + `scripts/`, then runs the self-check. The nightly self-check (`ensure-template-sync.sh`) re-syncs from the **same** GitHub tarball for the box's channel:
 
@@ -135,7 +143,7 @@ https://github.com/nsl-sh/mesh-router-template-root/archive/refs/heads/stable.ta
 
 GitHub serves that archive near-realtime (no 12-hour CDN cache), so pushes to a channel branch reach existing installs on it — compose **and** scripts — within minutes, no purge required.
 
-Only `install.sh` / `install.ps1` themselves sit behind jsDelivr's floating cache (up to 12h). After changing them, purge the channel(s) you publish so new installs pick them up:
+Direct jsDelivr URLs (`cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@<channel>/install.sh`, used by older docs and boxes) still work, but they sit behind jsDelivr's floating cache (up to 12h). After changing the installers, purge the channel(s) you publish:
 
 ```bash
 # stable (the default user path) — purge after merging into stable
@@ -177,12 +185,12 @@ all. On those boxes re-running the installer is the only thing that ever lands a
 # Linux — as root; the installer does not call sudo itself
 bash /DATA/AppData/mesh/template/install.sh
 # or, to also pick up a newer installer itself:
-curl -fsSL https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/install.sh | bash
+curl -fsSL https://nsl.sh/manage/install.sh | bash
 ```
 
 ```powershell
 # Windows / PowerShell
-irm https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/install.ps1 | iex
+irm https://nsl.sh/manage/install.ps1 | iex
 ```
 
 ### Fire and forget
@@ -463,7 +471,7 @@ gets the log and final status under `data/migrate/arrived/`.
 ## Uninstall
 
 ```bash
-curl -fsSL https://nsl.sh/dashboard/uninstall.sh | sudo bash -s -- --yes
+curl -fsSL https://nsl.sh/manage/uninstall.sh | sudo bash -s -- --yes
 # or from the synced template already on the box:
 sudo bash /DATA/AppData/mesh/template/uninstall.sh
 ```

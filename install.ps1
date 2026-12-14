@@ -4,7 +4,7 @@
 #   .\install.ps1 -Provider "https://nsl.sh/router/api,userid,sig" -Domain "alice.nsl.sh"
 #
 # Usage (update an existing box):
-#   irm https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/install.ps1 | iex
+#   irm https://nsl.sh/manage/install.ps1 | iex
 #   .\install.ps1
 #
 # Re-running with NO parameters is the manual update path — the mirror of
