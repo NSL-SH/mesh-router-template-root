@@ -4,17 +4,44 @@ Template docker-compose configuration for PCS (Private Cloud Server) instances.
 
 ## Purpose
 
-This repository provides a template `docker-compose.yml` file used by mesh-dashboard to generate user-specific configurations. When a new user sets up their PCS instance, the dashboard replaces template variables with user-specific values.
+The template every nsl.sh box runs (a managed Yundera PCS runs it too, installed by
+`Yundera/template-root`), and its installer `install.sh`.
 
-## Template Variables
+## Install
 
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `%PROVIDER_STR%` | Provider connection string | `https://api.nsl.sh,userid,signature` |
-| `%PUBLIC_IP%` | Instance public IP address | `203.0.113.5` |
-| `%REF_DOMAIN%` | User's full domain | `username.nsl.sh` |
-| `%DATA_ROOT%` | Data storage path | `/data` |
-| `%EMAIL%` | User's email address | `user@example.com` |
+On a fresh Debian 13 server, as root, at a terminal:
+
+```bash
+curl -fsSL https://nsl.sh/manage/install.sh | bash
+# staging mesh (inojob.com): the backend is named, the script defaults to nsl.sh
+curl -fsSL https://inojob.com/manage/main/install.sh | bash -s -- --backend https://inojob.com
+```
+
+There is no account. An **owner key** proves the domain is yours: the first install
+makes one on the server, in a throwaway container (`ghcr.io/nsl-sh/nsl-cli`), and shows it
+once as 24 words and a QR code, or takes the one you already have (its words, or the
+key from the old nsl.sh dashboard). The key is never stored, on the server or the box.
+Then come the name (checked live), the login and the email, a summary and one
+confirmation; after it the name is claimed with a signature from the key
+(`POST /owner/v1/claim`), the box's `PROVIDER_STR` is the claim's answer, and the rest
+runs unattended. With an existing key that already owns the name (reinstall, new
+server), nothing is claimed: the key signs a `PROVIDER_STR` for it. Docker is installed
+first when missing (the key tool runs in it).
+
+Keep the words: they are the only way to rotate the key (if the box is compromised:
+the old `PROVIDER_STR` stops working), release or move the domain:
+`docker run --rm -it ghcr.io/nsl-sh/nsl-cli help`.
+
+Without a terminal (CI, an operator's provisioning), make the claim where the key is
+held and pass its result:
+
+```bash
+docker run --rm -it ghcr.io/nsl-sh/nsl-cli keygen
+echo "<24 words>" | docker run --rm -i ghcr.io/nsl-sh/nsl-cli claim alice --backend https://nsl.sh
+curl -fsSL https://nsl.sh/manage/install.sh | bash -s -- --provider "<printed>" --domain alice.nsl.sh --yes
+```
+
+A re-run updates the box and asks nothing about keys (see [Manual update](#manual-update-installsh-with-no-arguments)).
 
 ## Stacks
 
@@ -195,8 +222,8 @@ irm https://nsl.sh/manage/install.ps1 | iex
 
 ### Fire and forget
 
-At a terminal, `install.sh` asks **everything first**: the provider string and domain
-when a first install was not given them, the owner's login (skipped once the box is
+At a terminal, `install.sh` asks **everything first**: on a first install the owner key
+(new or existing) and the name, then the owner's login (skipped once the box is
 claimed), the account email (skipped when your account already has one on file —
 the self-check syncs that one in — or `.env` has one) and, on a first install,
 usage reporting. Each answer is checked as it is typed, and a bad one is asked again.

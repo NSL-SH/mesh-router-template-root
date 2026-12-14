@@ -9,20 +9,33 @@ trap 'echo "[FAIL] install.sh line $LINENO exited $?" >&2' ERR
 # Docker, backfills .env defaults, syncs the template, pulls images, brings the
 # stack up, and verifies routing — shown live as a per-step checklist (--display).
 #
-# Usage (first install):
-#   curl -fsSL https://cdn.jsdelivr.net/gh/nsl-sh/mesh-router-template-root@stable/install.sh \
-#     | sudo -E bash -s -- --provider "https://nsl.sh/router/api,userid,signature" \
-#       --domain alice.nsl.sh [--email you@example.com]
+# Usage (first install, at a terminal):
+#   curl -fsSL https://nsl.sh/manage/install.sh | bash        (as root)
+#     (staging: curl -fsSL https://inojob.com/manage/main/install.sh | bash -s -- --backend https://inojob.com)
+#
+# There is no account: an OWNER KEY proves the domain is yours. The first install
+# makes one on this machine (24 words and a QR code to write down, shown once, never
+# stored on the server or the box), or takes the one you already have (its words, or
+# the key from the old nsl.sh dashboard). After the confirmation the name is claimed
+# with a signature from the key, the box's PROVIDER_STR is derived from it, and the
+# key is forgotten. The words are the only way to rotate the key (if the box is
+# compromised), release or move the domain: docker run --rm -it ghcr.io/nsl-sh/nsl-cli help
+#
+# Usage (unattended first install, no terminal: Yundera, CI, scripts): the claim is
+# made where the key is held, and the result passed in:
+#   docker run --rm -it ghcr.io/nsl-sh/nsl-cli keygen                    # on your computer
+#   echo "<24 words>" | docker run --rm -i ghcr.io/nsl-sh/nsl-cli claim alice --backend https://nsl.sh
+#   curl -fsSL https://nsl.sh/manage/install.sh | bash -s -- --provider "<printed>" --domain alice.nsl.sh --yes
 #
 # Usage (update an existing box):
 #   sudo bash install.sh
 #
-# Fire and forget: at a terminal, every question (provider and domain if not
-# given, the owner's login, email, usage reporting) is asked FIRST, followed by a
-# summary and one confirmation. After that nothing is asked, SIGHUP is ignored and
-# the output is copied to $MESH_ROOT/log/install-<date>.log, so the run finishes
+# Fire and forget: at a terminal, every question (the owner key and the name for a
+# first install, the owner's login, email, usage reporting) is asked FIRST, followed
+# by a summary and one confirmation. After that nothing is asked, SIGHUP is ignored
+# and the output is copied to $MESH_ROOT/log/install-<date>.log, so the run finishes
 # even if the SSH session drops. Without a terminal (or with --yes) nothing is
-# asked at all: flags and the existing .env decide.
+# asked at all: flags and the existing .env decide. Re-runs ask nothing about keys.
 #
 # Re-running with NO arguments is the supported manual update path. Every value
 # the installer needs is already in the .env on disk, so it is read back rather
@@ -75,22 +88,38 @@ CLAIM_PASSWORD=""
 CLAIM_GENERATE=false
 ASSUME_YES=false
 CLEAN_RESTART=false
+# First install with an owner key (see "Owner key" below)
+BACKEND="${MESH_BACKEND:-https://nsl.sh}"   # the mesh's server (--backend wins); staging: https://inojob.com
+BACKEND="${BACKEND%/}"
+KEY_NAME=""                # --name: the label wanted (alice for alice.nsl.sh)
+KEY_MODE=""                # new | existing (--existing-key); asked when empty
 
 usage() {
   cat <<EOF
 Mesh Router Installer
 
 Usage:
-  install.sh --provider <provider-string> --domain <domain> [options]   # install
+  install.sh [--backend <url>] [options]                                # install, at a terminal
+  install.sh --provider <provider-string> --domain <domain> --yes      # install, unattended
   install.sh [options]                                                  # update
+
+A first install at a terminal makes your OWNER KEY (24 words to write down; or
+takes the one you have) and claims your name with it: there is no account.
 
 Run with no arguments on a server that already has Mesh Router installed to
 update it in place: the provider string, domain and update source are read
 back from the existing .env, so nothing has to be re-typed. Use this when
 MESH_AUTO_UPDATE=false and the nightly self-check is not syncing the template.
 
-Required for a FIRST install only (a re-run reads both from .env; at a
-terminal, a missing one is asked for):
+First install with an owner key (at a terminal):
+  --backend     The mesh's server (default: \$MESH_BACKEND, else https://nsl.sh;
+                staging https://inojob.com)
+  --name        The name wanted (alice for alice.nsl.sh); asked when missing
+  --existing-key
+                Use a key you already have (skips the new-or-existing question)
+
+First install without a terminal (the claim was made with the nsl CLI, which
+printed both; a re-run reads both from .env):
   --provider    Provider connection string (backend_url,userid,signature)
   --domain      Your domain (e.g. alice.nsl.sh)
 
@@ -157,12 +186,15 @@ while [[ $# -gt 0 ]]; do
     --generate)  CLAIM_GENERATE=true; shift ;;
     --clean-restart) CLEAN_RESTART=true; shift ;;
     --yes|-y)    ASSUME_YES=true; shift ;;
+    --backend)   need_value "$@"; BACKEND="${2%/}"; shift 2 ;;
+    --name)      need_value "$@"; KEY_NAME="$2"; shift 2 ;;
+    --existing-key) KEY_MODE=existing; shift ;;
     --help)      usage ;;
     *)           echo "Unknown option: $1"; usage ;;
   esac
 done
-# The password may also come from the environment (install-key.sh passes it so), which
-# keeps it out of the process list; the flag wins.
+# The password may also come from the environment (an operator's script can pass it
+# so), which keeps it out of the process list; the flag wins.
 [[ -n "$CLAIM_PASSWORD" ]] || CLAIM_PASSWORD="${MESH_CLAIM_PASSWORD:-}"
 unset MESH_CLAIM_PASSWORD
 
@@ -288,9 +320,11 @@ prompt_line() {
 prompt_secret() {
   local prompt="$1" __var="$2" reply=""
   have_tty || return 1
-  printf '%s' "$prompt" > /dev/tty
-  # No echo, and restore the terminal even if the read is interrupted.
+  # No echo, and restore the terminal even if the read is interrupted. Echo goes off
+  # BEFORE the prompt: input typed or pasted right after it (an owner key's words) is
+  # never shown.
   stty -echo < /dev/tty 2>/dev/null || true
+  printf '%s' "$prompt" > /dev/tty
   read -r reply < /dev/tty || { stty echo < /dev/tty 2>/dev/null || true; return 1; }
   stty echo < /dev/tty 2>/dev/null || true
   printf '\n' > /dev/tty
@@ -482,20 +516,166 @@ ask_yes_no() {
   done
 }
 
-# A first install run at a terminal ASKS for a missing identity instead of
-# refusing: the dashboard's command carries both, but someone installing by hand
-# can paste them here. An update reads them from .env, so it never gets here.
-if [[ -z "$ENV_SRC" && ( -z "$PROVIDER_STR" || -z "$DOMAIN" ) ]] && have_tty; then
-  echo "No existing installation found: this is a first install."
-  echo "The provider string and domain are on your account page (the install command)."
+# ---------------------------------------------------------------------------
+# Owner key: a first install at a terminal with no --provider.
+#
+# There is no account. The owner key proves the domain is yours: a new one is made
+# here, in a throwaway container (the nsl CLI image), and shown once as 24 words and a
+# QR code; an existing one is typed in (its words, or the dashboard-era key). Either
+# way it stays in this shell's memory only: never written to disk, never sent. After
+# the confirmation the name is claimed with a signature from it (POST /owner/v1/claim),
+# the claim returns the box's PROVIDER_STR, and the key is forgotten. With an existing
+# key that already owns the name (reinstall, new machine) nothing is claimed: the key
+# signs a PROVIDER_STR for it, checked by the server (/verify) before going on.
+#
+# Questions first like the rest of this installer: key and name here, the login and
+# email in the interview below, a new key's words last (the screen is cleared after
+# them), then the summary and the one confirmation. Nothing is claimed before it.
+# ---------------------------------------------------------------------------
+NSL_CLI_IMAGE="${NSL_CLI_IMAGE:-ghcr.io/nsl-sh/nsl-cli:2.1.1}"
+KEY_FLOW=false
+KEY_REUSE=false
+KEY_WORDS=""
+KEY_SERVER_DOMAIN=""
+
+key_die() { echo "Error: $*" >&2; exit 1; }
+json_field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+nsl_cli() { docker run --rm -i "$NSL_CLI_IMAGE" "$@"; }
+
+# The backend's zone, Docker (the key tool runs in a container) and the key tool.
+# Docker is installed here when missing (the self-check would install it later anyway).
+key_prepare() {
+  [[ "$BACKEND" =~ ^https?://[A-Za-z0-9.:-]+$ ]] || key_die "--backend must look like https://nsl.sh"
+  KEY_SERVER_DOMAIN="$(curl -fsS --max-time 15 "$BACKEND/router/api/version" 2>/dev/null | json_field serverDomain || true)"
+  [[ -n "$KEY_SERVER_DOMAIN" ]] || key_die "cannot reach $BACKEND/router/api/version (is --backend right?)"
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "[..] Installing Docker first: your owner key is made with it (a minute or two)..."
+    local get_docker; get_docker="$(mktemp)"
+    curl -fsSL --max-time 120 https://get.docker.com -o "$get_docker" || key_die "cannot download the Docker installer"
+    sh "$get_docker" >/dev/null 2>&1 || sh "$get_docker" || key_die "Docker could not be installed"
+    rm -f "$get_docker"
+    echo "[OK] Docker installed"
+  fi
+  docker info >/dev/null 2>&1 || key_die "Docker is installed but not running."
+  echo "[..] Getting the key tool..."
+  docker pull -q "$NSL_CLI_IMAGE" >/dev/null || key_die "cannot pull $NSL_CLI_IMAGE"
+}
+
+# New or existing key, then the name (with a live availability check). Sets KEY_MODE,
+# KEY_WORDS (existing key), KEY_NAME, DOMAIN, and KEY_REUSE + PROVIDER_STR when the key
+# already owns the name.
+key_interview() {
+  local choice="" key_id="" key_domain="" avail="" owner="" str="" sig=""
+  echo "No existing installation found: this is a first install on ${KEY_SERVER_DOMAIN}."
   echo ""
-  [[ -n "$PROVIDER_STR" ]] || ask_valid PROVIDER_STR "Provider string (backend_url,userid,signature): " validate_provider || true
-  [[ -n "$DOMAIN" ]] || ask_valid DOMAIN "Domain (e.g. alice.nsl.sh): " validate_domain || true
+  if [[ -z "$KEY_MODE" ]]; then
+    echo "Your OWNER KEY proves the domain is yours: there is no account."
+    echo "  1) make a new key (first box)"
+    echo "  2) I already have one (its 24 words, or the key from the nsl.sh dashboard)"
+    while :; do
+      choice=""
+      prompt_line "Choice [1]: " choice || exit 1
+      case "${choice:-1}" in 1) KEY_MODE=new; break ;; 2) KEY_MODE=existing; break ;; esac
+    done
+  fi
+  if [[ "$KEY_MODE" == existing ]]; then
+    while :; do
+      KEY_WORDS=""
+      prompt_secret "Your key (hidden; type or paste it, then Enter): " KEY_WORDS || exit 1
+      # words: any case and spacing; a dashboard-era key is one base36 word, case kept
+      KEY_WORDS="$(printf '%s' "$KEY_WORDS" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//')"
+      [[ "$KEY_WORDS" == *' '* ]] && KEY_WORDS="$(printf '%s' "$KEY_WORDS" | tr 'A-Z' 'a-z')"
+      key_id="$(printf '%s' "$KEY_WORDS" | nsl_cli recover --json 2>/dev/null | json_field userid || true)"
+      [[ -n "$key_id" ]] && break
+      echo "  That is not a valid key (24 words from the nsl list, or a dashboard key). Again."
+    done
+    # a key that claimed its name with this installer: suggest that name
+    key_domain="$(curl -sS --max-time 15 "$BACKEND/router/api/domain/$key_id" 2>/dev/null | json_field domainName || true)"
+    echo "  Key accepted.$([[ -n "$key_domain" ]] && printf ' It owns %s.%s.' "$key_domain" "$KEY_SERVER_DOMAIN")"
+    [[ -z "$KEY_NAME" && -n "$key_domain" ]] && KEY_NAME="$key_domain"
+  fi
   echo ""
+
+  while :; do
+    [[ -n "$KEY_NAME" ]] || prompt_line "Name for this box (you get <name>.${KEY_SERVER_DOMAIN}): " KEY_NAME || exit 1
+    KEY_NAME="$(printf '%s' "$KEY_NAME" | tr 'A-Z' 'a-z')"
+    if [[ ! "$KEY_NAME" =~ ^[a-z0-9]{1,63}$ ]]; then
+      echo "  Lowercase letters and digits only (63 at most)."; KEY_NAME=""; continue
+    fi
+    avail="$(curl -sS --max-time 15 "$BACKEND/router/api/available/$KEY_NAME" 2>/dev/null || true)"
+    if [[ "$avail" == *'"available":true'* ]]; then
+      if [[ -n "$key_domain" ]]; then
+        echo "  This key already owns ${key_domain}.${KEY_SERVER_DOMAIN} (one name per key): use that name, or a new key."
+        KEY_NAME=""; continue
+      fi
+      break
+    fi
+    # taken: with an existing key it may be the key's own (reinstall, new machine)
+    if [[ "$KEY_MODE" == existing ]]; then
+      owner="$(curl -sS --max-time 15 "$BACKEND/router/api/resolve/v2/$KEY_NAME" 2>/dev/null | json_field userId || true)"
+      if [[ -n "$owner" ]]; then
+        str="$(printf '%s' "$KEY_WORDS" | nsl_cli provider-str --backend "$BACKEND" --userid "$owner" 2>/dev/null || true)"
+        sig="${str##*,}"
+        if [[ -n "$sig" && "$(curl -sS --max-time 15 "$BACKEND/router/api/verify/$owner/$sig" 2>/dev/null || true)" == *"\"domainName\":\"$KEY_NAME\""* ]]; then
+          KEY_REUSE=true
+          PROVIDER_STR="$str"
+          echo "  ${KEY_NAME}.${KEY_SERVER_DOMAIN} is yours: this box takes it over (nothing new is claimed)."
+          break
+        fi
+      fi
+    fi
+    echo "  ${KEY_NAME}.${KEY_SERVER_DOMAIN} is not available$([[ "$avail" == *message* ]] && printf ': %s' "$(printf '%s' "$avail" | json_field message | sed 's/\.$//')")."
+    KEY_NAME=""
+  done
+  DOMAIN="${KEY_NAME}.${KEY_SERVER_DOMAIN}"
+  echo ""
+}
+
+# A new key: made now, its words and QR code shown once, the screen cleared after.
+key_new_words() {
+  # shellcheck disable=SC2034  # ok only waits for Enter
+  local keyjson="" ok=""
+  local -a w=()
+  echo ""
+  echo "Now your new OWNER KEY. Have a pen ready (or your phone, for the QR code)."
+  keyjson="$(docker run --rm "$NSL_CLI_IMAGE" keygen --json 2>/dev/tty < /dev/null)" || key_die "key generation failed"
+  KEY_WORDS="$(printf '%s' "$keyjson" | sed -n 's/.*"words":"\([a-z ]*\)".*/\1/p')"
+  read -r -a w <<<"$KEY_WORDS"
+  [[ ${#w[@]} -eq 24 ]] || key_die "key generation returned no words"
+  # no retype check: the words are on screen anyway, so it would only test copying
+  prompt_line "Written them down (or scanned the QR code)? Press Enter to go on; the screen is cleared. " ok || exit 1
+  printf '\033[2J\033[H' > /dev/tty
+}
+
+# After the confirmation: claim the name (unless the key already owns it) and keep
+# only the PROVIDER_STR the claim returns. The key is forgotten here.
+key_claim() {
+  local claim=""
+  if [[ "$KEY_REUSE" != true ]]; then
+    echo "[..] Claiming ${DOMAIN}..."
+    claim="$(printf '%s' "$KEY_WORDS" | nsl_cli claim "$KEY_NAME" --backend "$BACKEND" --json)" \
+      || key_die "claiming ${DOMAIN} failed (see above). Nothing was installed; your key is still valid, run this again."
+    PROVIDER_STR="$(printf '%s' "$claim" | json_field providerStr)"
+    [[ -n "$PROVIDER_STR" ]] || key_die "the claim returned no provider string"
+  fi
+  KEY_WORDS=""
+  echo "[OK] ${DOMAIN} is yours."
+}
+
+if [[ -z "$ENV_SRC" && -z "$PROVIDER_STR" && "$WINDOWS_MODE" != true ]] && have_tty; then
+  KEY_FLOW=true
+  if [[ -n "$DOMAIN" && -z "$KEY_NAME" ]]; then
+    KEY_NAME="${DOMAIN%%.*}"   # --domain alice.nsl.sh: the name wanted
+  fi
+  key_prepare
+  key_interview
 fi
 
-# Validate that we ended up with an identity, from either source.
-if [[ -z "$PROVIDER_STR" || -z "$DOMAIN" ]]; then
+# Validate that we ended up with an identity, from either source (a new claim makes
+# its PROVIDER_STR after the confirmation).
+if [[ "$KEY_FLOW" == true && -n "$DOMAIN" ]]; then
+  :
+elif [[ -z "$PROVIDER_STR" || -z "$DOMAIN" ]]; then
   if [[ -n "$ENV_SRC" ]]; then
     _missing=""
     [[ -z "$PROVIDER_STR" ]] && _missing="PROVIDER_STR"
@@ -505,14 +685,15 @@ if [[ -z "$PROVIDER_STR" || -z "$DOMAIN" ]]; then
     echo "       there, pass the missing value(s) explicitly this once." >&2
   else
     echo "Error: no existing installation found at $APP_DIR." >&2
-    echo "       A first install needs --provider and --domain. Only a re-run over" >&2
-    echo "       an existing install can read them back from disk." >&2
+    echo "       A first install needs a terminal (to make or enter your owner key)," >&2
+    echo "       or --provider and --domain (from 'nsl claim', see the top of this" >&2
+    echo "       script). Only a re-run over an existing install reads them from disk." >&2
   fi
   echo "" >&2
   usage
 fi
 
-validate_provider "$PROVIDER_STR"
+[[ -z "$PROVIDER_STR" && "$KEY_FLOW" == true ]] || validate_provider "$PROVIDER_STR"
 validate_domain "$DOMAIN"
 [[ -z "$EMAIL_ARG" ]] || validate_email "$EMAIL_ARG"
 [[ -z "$CLAIM_USER" ]] || validate_claim_user "$CLAIM_USER"
@@ -719,7 +900,9 @@ if [[ "$INTERACTIVE" == true && "$WINDOWS_MODE" != true ]]; then
   # has (absent = on); Mesh Console and set-usage-report.sh change it later.
   if [[ -z "$ENV_SRC" && -z "$(env_get MESH_USAGE_REPORT)" ]]; then
     _intro
-    echo "Usage reporting: once a day's list grows, this server sends ${PROVIDER_STR%%,*}"
+    _to="${PROVIDER_STR%%,*}"; [[ -n "$_to" ]] || _to="$BACKEND/router/api"
+    echo "Usage reporting: once a day's list grows, this server sends ${_to}"
+    unset _to
     echo "the date and the names of the apps opened from outside it (nothing else)."
     _u=""
     if ask_yes_no _u "Turn usage reporting on? [Y/n] " y; then
@@ -737,6 +920,9 @@ if [[ "$NEED_CLAIM" == true && -z "$CLAIM_USER" ]] \
   CLAIM_USER="admin"
 fi
 
+# A new owner key: its words last, just before the summary (the screen is cleared after)
+[[ "$KEY_FLOW" == true && "$KEY_MODE" == new ]] && key_new_words
+
 # ---- Summary ----------------------------------------------------------------
 _was() { [[ -n "$1" && "$1" != "$2" ]] && printf '  (was %s)' "$3"; }
 if [[ "$IS_UPDATE" == true ]]; then
@@ -750,7 +936,15 @@ _auto="$(env_get MESH_AUTO_UPDATE)"; [[ -n "$_auto" ]] || _auto="true"
 _email="${EMAIL_ARG:-$(env_get EMAIL)}"
 echo ""
 echo "  Domain:       ${DOMAIN}$(_was "$PREV_DOMAIN" "$DOMAIN" "$PREV_DOMAIN")"
-echo "  Provider:     $(redact_provider "$PROVIDER_STR")$(_was "$PREV_PROVIDER_STR" "$PROVIDER_STR" "$(redact_provider "$PREV_PROVIDER_STR")")"
+if [[ "$KEY_FLOW" == true && "$KEY_REUSE" == true ]]; then
+  echo "  Owner key:    existing; it already owns ${DOMAIN}, nothing is claimed"
+  [[ "$(curl -sS --max-time 15 "$BACKEND/router/api/resolve/v2/$KEY_NAME" 2>/dev/null || true)" == *'"source"'* ]] \
+    && echo "                ⚠ it is online now: stop the other box first, or both answer for it"
+elif [[ "$KEY_FLOW" == true ]]; then
+  echo "  Owner key:    ${KEY_MODE}; ${DOMAIN} is claimed with it on ${BACKEND} after you confirm"
+else
+  echo "  Provider:     $(redact_provider "$PROVIDER_STR")$(_was "$PREV_PROVIDER_STR" "$PROVIDER_STR" "$(redact_provider "$PREV_PROVIDER_STR")")"
+fi
 if [[ -n "$ACCOUNT_EMAIL" ]]; then
   echo "  Email:        ${ACCOUNT_EMAIL} (from your account at ${PROVIDER_STR%%,*})"
   if [[ -n "$EMAIL_ARG" && "$EMAIL_ARG" != "$ACCOUNT_EMAIL" ]]; then
@@ -789,7 +983,7 @@ if [[ "$INTERACTIVE" == true ]]; then
   ask_yes_no _reply "$([[ "$IS_UPDATE" == true ]] && echo "Update this installation?" || echo "Proceed?") [Y/n] " y || _reply=n
   if [[ "$_reply" != y ]]; then
     echo ""
-    echo "Aborted. Nothing was changed."
+    echo "Aborted. Nothing was changed$([[ "$KEY_FLOW" == true ]] && echo ", nothing was claimed")."
     if [[ -n "$ENV_SRC" ]]; then
       echo ""
       echo "  To change the domain or provider, re-run with --domain / --provider."
@@ -800,6 +994,14 @@ if [[ "$INTERACTIVE" == true ]]; then
     exit 0
   fi
   unset _reply
+
+  # The owner key's claim, first thing after the confirmation: if it fails nothing
+  # has been installed yet. Sets PROVIDER_STR; the key is forgotten.
+  if [[ "$KEY_FLOW" == true ]]; then
+    trap '' HUP
+    key_claim
+    validate_provider "$PROVIDER_STR"
+  fi
 
   # Hands-off from here. A remote run must survive its SSH session: ignore SIGHUP
   # (children inherit the ignore, so the self-check and docker do too), stop
