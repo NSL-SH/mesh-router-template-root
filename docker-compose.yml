@@ -77,7 +77,7 @@ services:
       - TARGET_PORT_HTTP=80
       # THE CA GOES IN ITS OWN DIRECTORY, AWAY FROM THE KEY. The agent writes three
       # files: key.pem, cert.pem and the mesh CA. Caddy needs the first two. The
-      # third is read by Dex, which reaches local-auth-${DOMAIN} on the box (see
+      # third is read by Dex, which reaches local-auth.${DOMAIN} on the box (see
       # the extra_hosts note on dex in the auth stack) and must trust the
       # certificate Caddy serves there.
       #
@@ -242,7 +242,7 @@ services:
       # End of sign-out (AppShield >= 5.1): after Dex has ended its session and the
       # back-channel has signed every gate out, hand the browser to the Local Account
       # logout, or Authelia's own 30-day session signs the user straight back in.
-      LOGOUT_REDIRECT_URL: "https://local-auth-${DOMAIN}/logout"
+      LOGOUT_REDIRECT_URL: "https://local-auth.${DOMAIN}/logout"
       # Discovery, the code exchange and the JWKS fetch go container to container;
       # the issuer string, the tokens and every URL the browser sees stay public.
       OIDC_INTERNAL_ISSUER_URL: "http://dex:5556"

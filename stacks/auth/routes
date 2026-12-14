@@ -9,8 +9,11 @@
 # still has the old issuer cached.
 dex|auth|5556
 # Authelia, the "Local Account" connector behind Dex: a distinct host from Dex's.
-# Its issuer is dash-form too. It serves HTTPS itself (the auth stack's own
-# certificate, see ensure-authelia.sh), so Caddy speaks TLS to it.
-authelia|local-auth|443|nodot,tls
+# Its issuer and login page are the dot form too, local-auth.${DOMAIN}. The dash
+# names keep routing for password-reset links already mailed and for a Dex still on
+# the old connector (local_auth_host, scripts/library/authelia-ready.sh). It serves
+# HTTPS itself (the auth stack's own certificate, see ensure-authelia.sh), so Caddy
+# speaks TLS to it.
+authelia|local-auth|443|tls
 # The identity console, through its gate.
 auth-console|auth-console|80

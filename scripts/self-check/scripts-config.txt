@@ -49,7 +49,7 @@ ensure-stack-pulled.sh
 ensure-stack-up.sh
 # The auth stack (dex, authelia, auth-registrar) — split out of the mesh stack.
 # Dex only when ensure-dex.sh rendered a connector (dex_wanted).
-# MUST stay after ensure-stack-up.sh (Caddy routes auth-* and local-auth-*, smtp
+# MUST stay after ensure-stack-up.sh (Caddy routes auth.* and local-auth.*, smtp
 # relays Authelia's mail) and after the renders above. Its first run is the
 # cutover: it evicts the mesh-project copies of those containers and recreates
 # them here (see the header of ensure-auth-stack.sh).

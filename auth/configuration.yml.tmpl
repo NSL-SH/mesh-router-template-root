@@ -1,7 +1,7 @@
 # =============================================================================
 # Authelia configuration — LOCAL-ACCOUNT identity provider for the PCS.
 #
-# Authelia is NOT the top-level IdP. Dex (auth-${DOMAIN}) is the broker; Authelia
+# Authelia is NOT the top-level IdP. Dex (auth.${DOMAIN}) is the broker; Authelia
 # is one OIDC connector behind it, owning the *local* account — the credential
 # that used to live in CasaOS. It therefore has exactly ONE OIDC client (Dex),
 # registered statically below. Per-app clients are Dex's, registered over
@@ -14,18 +14,18 @@
 # script — this template holds everything above it, and only ${DOMAIN} is
 # substituted.
 #
-# Authelia serves its own login UI at local-auth-${DOMAIN}. That page carries the
-# built-in "Reset password?" link and drives the email reset through the local
-# smtp relay. When a user picks "Local Account" on Dex's connector screen, Dex
-# redirects here; on success Authelia redirects back to
-# https://auth-${DOMAIN}/callback.
+# Authelia serves its own login UI at local-auth.${DOMAIN} (and, for links made
+# before the move, local-auth-${DOMAIN}). That page carries the built-in "Reset
+# password?" link and drives the email reset through the local smtp relay. When a
+# user picks "Local Account" on Dex's connector screen, Dex redirects here; on
+# success Authelia redirects back to https://auth.${DOMAIN}/callback.
 #
 # Ported from Yundera/template-root (root/auth/configuration.yml.tmpl).
 # =============================================================================
 
 # TLS on Authelia itself, on 443: the port the issuer URL implies. Dex reaches
-# local-auth-${DOMAIN} directly on the auth stack's private network (the
-# authelia-internal alias in stacks/auth/docker-compose.yml) and trusts this
+# local-auth.${DOMAIN} directly on the auth stack's private network (the
+# authelia-internal aliases in stacks/auth/docker-compose.yml) and trusts this
 # certificate alone, inlined in its connector — no hop through the mesh, no mesh
 # CA. Authelia answers OIDC only over HTTPS, so plain HTTP there is not an option.
 # Caddy proxies the public routes to this same listener. The certificate is minted
@@ -56,14 +56,29 @@ authentication_backend:
     # a bad key here would be fatal at startup rather than ignored.
     watch: true
 
+# One cookie per name Authelia answers on: Authelia picks the entry whose domain
+# matches the request's host, and that entry's authelia_url is where the login page
+# lives. The dot form is the name Dex sends browsers to (once the connector has moved,
+# see local_auth_host in scripts/library/authelia-ready.sh). The dash entry keeps the
+# old name working: reset links already mailed, a Dex still on the old connector. A
+# session belongs to one name, so the move asks each owner for the password once.
+#
+# Never ${DOMAIN} itself: a cookie on the box's domain is sent to every app on it.
 session:
   cookies:
-    - domain: 'local-auth-${DOMAIN}'
-      authelia_url: 'https://local-auth-${DOMAIN}'
+    - domain: 'local-auth.${DOMAIN}'
+      authelia_url: 'https://local-auth.${DOMAIN}'
       name: 'authelia_session'
       same_site: 'lax'
       # ~30-day sessions, matching the AppShield gates. A PCS is single-owner, so
       # long-lived local sessions are fine.
+      inactivity: '30d'
+      expiration: '30d'
+      remember_me: '30d'
+    - domain: 'local-auth-${DOMAIN}'
+      authelia_url: 'https://local-auth-${DOMAIN}'
+      name: 'authelia_session'
+      same_site: 'lax'
       inactivity: '30d'
       expiration: '30d'
       remember_me: '30d'

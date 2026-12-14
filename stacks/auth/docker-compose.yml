@@ -24,7 +24,7 @@
 #
 # Needs the mesh stack for three things, all by name, none by depends_on (which
 # cannot cross projects): mesh-router-caddy routes auth-${DOMAIN} and
-# local-auth-${DOMAIN} for the browser, smtp relays Authelia's password-reset mail,
+# local-auth.${DOMAIN} for the browser, smtp relays Authelia's password-reset mail,
 # and the `pcs` network — external here as in every stack — is created before
 # either stack comes up (ensure_pcs_network). Nothing in the mesh is on the path
 # between Dex and Authelia: see authelia-internal.
@@ -78,7 +78,7 @@ services:
       # what makes it an OP you can log out of.
       DEX_SESSIONS_ENABLED: "true"
     # NO extra_hosts, NO mesh CA. The Local Account connector's back-channel
-    # (discovery, code exchange, keys, userinfo) goes to local-auth-${DOMAIN},
+    # (discovery, code exchange, keys, userinfo) goes to local-auth.${DOMAIN},
     # which on authelia-internal is Authelia itself; the connector trusts
     # Authelia's own certificate, inlined by ensure-authelia.sh. Until 2026-10-28
     # the name was pinned to host-gateway and terminated on mesh-router-caddy with
@@ -125,7 +125,7 @@ services:
       dex-internal:
         aliases:
           - dex-grpc
-      # Where local-auth-${DOMAIN} resolves to Authelia. See the network.
+      # Where local-auth.${DOMAIN} resolves to Authelia. See the network.
       authelia-internal: null
     # No depends_on: authelia is in this stack but Dex must not block on it, and
     # Dex retries a connector's back-channel on use, so cold-boot ordering
@@ -135,7 +135,7 @@ services:
   # AUTHELIA - local-account IdP, federated by Dex as the "Local Account" connector
   # Owns the credential that used to live in CasaOS. Exactly ONE OIDC client (Dex);
   # per-app clients stay on Dex's gRPC path via auth-registrar. Serves its own
-  # login UI at local-auth-${DOMAIN}, which carries the built-in "Reset password?"
+  # login UI at local-auth.${DOMAIN}, which carries the built-in "Reset password?"
   # link and drives the email reset through the smtp relay in the mesh stack.
   # Config + secrets + users_database.yml are provisioned by
   # scripts/self-check/ensure-authelia.sh into ${DATA_ROOT}/AppData/auth/authelia/.
@@ -170,10 +170,13 @@ services:
       # Caddy reaches it here, for the browser.
       pcs: null
       # Dex reaches it here, by its public name: the alias exists only in this
-      # network's DNS scope, so only a member resolves local-auth-${DOMAIN} to
-      # this container.
+      # network's DNS scope, so only a member resolves local-auth.${DOMAIN} to
+      # this container. The dash name stays for a Dex still on the connector
+      # written before the move; the dot alias is also what moves the connector
+      # (local_auth_host, scripts/library/authelia-ready.sh).
       authelia-internal:
         aliases:
+          - local-auth.${DOMAIN}
           - local-auth-${DOMAIN}
 
   # =============================================================================
@@ -315,7 +318,7 @@ services:
       # End of sign-out (AppShield >= 5.1): after Dex has ended its session and the
       # back-channel has signed every gate out, hand the browser to the Local Account
       # logout, or Authelia's own 30-day session signs the user straight back in.
-      LOGOUT_REDIRECT_URL: "https://local-auth-${DOMAIN}/logout"
+      LOGOUT_REDIRECT_URL: "https://local-auth.${DOMAIN}/logout"
       # Discovery, the code exchange and the JWKS fetch go container to container;
       # the issuer string, the tokens and every URL the browser sees stay public.
       OIDC_INTERNAL_ISSUER_URL: "http://dex:5556"
@@ -370,6 +373,9 @@ services:
       # trusted. Set in the mesh .env by whatever provisions the box.
       OPERATOR_API: "${OPERATOR_API:-}"
       TRUSTED_PUBKEY_HOST_SUFFIXES: "${TRUSTED_PUBKEY_HOST_SUFFIXES:-}"
+      # The Local Account page the console links to (password, two-factor). Its
+      # built-in default is still the dash form.
+      LOCAL_AUTH_URL: "https://local-auth.${DOMAIN}"
     expose:
       - "8080"   # NEVER `ports:` — see the security note above
     networks:

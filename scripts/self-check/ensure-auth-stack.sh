@@ -27,6 +27,10 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/library/common.sh"
 # shellcheck disable=SC1091
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/library/authelia-ready.sh"
 
+# This script's own folder, absolute: the scripts it calls are its siblings, and it
+# cd's into the stack before calling them.
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 AUTH_DIR="$AUTH_STACK_DIR"
 FAILED=0
 
@@ -132,6 +136,24 @@ if wait_stack_settled 90 15; then
     echo "Auth stack is up"
 else
     FAILED=1
+fi
+
+# AUTHELIA'S DOT NAME. The Local Account connector's issuer is the name Dex reaches
+# Authelia by on authelia-internal (local_auth_host, library/authelia-ready.sh), and
+# the alias for local-auth.${DOMAIN} arrives with the deploy above — after
+# ensure-authelia.sh and ensure-dex.sh wrote the connector on the dash name. So the
+# run that deploys it rewrites the connector here and re-renders Dex, rather than
+# leave Dex on the dash issuer until the next self-check. A no-op on every later run.
+LOCAL_ACCOUNT_DROPIN="$DEX_HOME/connectors.d/authelia.yaml"
+if [ "$FAILED" -eq 0 ] && [ -f "$LOCAL_ACCOUNT_DROPIN" ] && [ -n "$(dex_id)" ]; then
+    DROPIN_BEFORE="$(cksum <"$LOCAL_ACCOUNT_DROPIN")"
+    bash "$SELF_DIR/ensure-authelia.sh" --connector-only \
+        || echo "WARN: could not rewrite the Local Account connector"
+    if [ "$(cksum <"$LOCAL_ACCOUNT_DROPIN" 2>/dev/null || true)" != "$DROPIN_BEFORE" ]; then
+        echo "Local Account connector moved to $(local_auth_host); re-rendering Dex"
+        bash "$SELF_DIR/ensure-dex.sh" \
+            || echo "WARN: Dex re-render failed; the next self-check retries"
+    fi
 fi
 
 # The login theme used to be rendered beside the Dex data dir, at

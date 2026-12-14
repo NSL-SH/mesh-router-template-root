@@ -12,7 +12,8 @@
 #     plaintext into the auth stack's .stack.env (the connector is rendered from
 #     it), pbkdf2 hash
 #     cached for Authelia's client config,
-#   - mint Authelia's TLS certificate for local-auth-${DOMAIN} (tls/), and mint it
+#   - mint Authelia's TLS certificate for local-auth.${DOMAIN} and the legacy
+#     local-auth-${DOMAIN} (tls/), and mint it
 #     again when DOMAIN changes or it nears expiry,
 #   - render configuration.yml every run (tracks DOMAIN),
 #   - seed the admin user in users_database.yml (disabled, placeholder hash, until
@@ -160,8 +161,8 @@ authelia_hash() {
 
 # --- Authelia's TLS certificate ----------------------------------------------
 # Authelia serves HTTPS itself (auth/configuration.yml.tmpl): Dex reaches
-# local-auth-${DOMAIN} directly on authelia-internal and Authelia answers OIDC only
-# over HTTPS. The certificate is this stack's own — self-signed, one name, and
+# local-auth.${DOMAIN} directly on authelia-internal and Authelia answers OIDC only
+# over HTTPS. The certificate is this stack's own — self-signed, its two names, and
 # trusted by exactly one client: the Local Account connector, which carries it
 # inline (write_local_account_connector). Nothing is shared between the two
 # containers but that config, written by this script, in the direction it already
@@ -170,13 +171,16 @@ authelia_hash() {
 # Minted again when the name no longer matches DOMAIN or fewer than 30 days are
 # left; the caller restarts Authelia and the connector is rewritten in the same
 # run, so the two cannot drift apart. Returns 0 when it minted one.
+#
+# Both names Authelia answers Dex on: the dot form, and the dash form a connector
+# written before the move still uses (local_auth_host, library/authelia-ready.sh).
 LOCAL_AUTH_CERT_DAYS=3650
 ensure_local_auth_cert() {
-    local name="local-auth-$DOMAIN" tmpdir
+    local name="local-auth.$DOMAIN" legacy="local-auth-$DOMAIN" tmpdir
     if [ -s "$LOCAL_AUTH_CERT" ] && [ -s "$LOCAL_AUTH_KEY" ] \
         && openssl x509 -in "$LOCAL_AUTH_CERT" -noout -checkend $((30 * 86400)) >/dev/null 2>&1 \
         && openssl x509 -in "$LOCAL_AUTH_CERT" -noout -ext subjectAltName 2>/dev/null \
-            | tr -d ' ' | grep -qxF "DNS:$name"; then
+            | tr -d ' ' | grep -qxF "DNS:$name,DNS:$legacy"; then
         return 1
     fi
     mkdir -p "$TLS_DIR"
@@ -184,7 +188,7 @@ ensure_local_auth_cert() {
     tmpdir="$(mktemp -d "$TLS_DIR/.mint.XXXXXX")"
     if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
             -days "$LOCAL_AUTH_CERT_DAYS" -subj "/CN=$name" \
-            -addext "subjectAltName=DNS:$name" \
+            -addext "subjectAltName=DNS:$name,DNS:$legacy" \
             -addext "basicConstraints=critical,CA:FALSE" \
             -addext "extendedKeyUsage=serverAuth" \
             -keyout "$tmpdir/key.pem" -out "$tmpdir/cert.pem" >/dev/null 2>&1; then
@@ -267,6 +271,12 @@ write_local_account_connector() {
         log_warn "No TLS certificate for Authelia yet ($LOCAL_AUTH_CERT); the Local Account connector cannot verify it until a full ensure-authelia.sh run mints one"
     fi
 
+    # The issuer's separator: "." once Dex can reach Authelia by its dot name, "-"
+    # until then (local_auth_host, library/authelia-ready.sh). Only the separator is
+    # baked in; the domain stays a token.
+    local SEP="-"
+    case "$(local_auth_host)" in local-auth.*) SEP="." ;; esac
+
     # ${DOMAIN} is left as a token: ensure-dex.sh expands it in every drop-in, so a
     # domain change needs no rewrite here (the certificate's name follows DOMAIN
     # through ensure_local_auth_cert, which a full run calls first). The secret is
@@ -277,7 +287,7 @@ write_local_account_connector() {
     cat > "$TMP" <<YAML
   # Local Account — Authelia, the box-local credential store. Written by
   # ensure-authelia.sh; edits here are overwritten. The browser goes to
-  # local-auth-\${DOMAIN} through Caddy; Dex's own calls go to the same name on
+  # local-auth${SEP}\${DOMAIN} through Caddy; Dex's own calls go to the same name on
   # the auth stack's private network (authelia-internal), straight to Authelia,
   # and trust only Authelia's own certificate (rootCAs). Authelia's login page
   # carries the password-reset link.
@@ -285,7 +295,7 @@ write_local_account_connector() {
     id: authelia
     name: Local Account
     config:
-      issuer: https://local-auth-\${DOMAIN}
+      issuer: https://local-auth${SEP}\${DOMAIN}
       rootCAs:
         - "${ROOT_CA}"
       clientID: dex
@@ -333,7 +343,7 @@ YAML
             sleep 3
         done
         if [ "$PROBE_RC" -eq 1 ]; then
-            log_warn "Authelia did not return a discovery document for local-auth-$DOMAIN over HTTPS with its own certificate"
+            log_warn "Authelia did not return a discovery document for $(local_auth_host "$DOMAIN") over HTTPS with its own certificate"
             log_warn "  Dex may fail to open the Local Account connector. Check 'docker logs authelia'."
         fi
     fi
@@ -606,7 +616,7 @@ fi
 # start it on an empty folder; ensure-auth-stack.sh recreates it.
 #
 # ONLY ON A CHANGE. This used to restart Authelia on every run, and every restart
-# takes local-auth-${DOMAIN} out of mesh-router-caddy for as long as
+# takes local-auth.${DOMAIN} out of mesh-router-caddy for as long as
 # caddy-docker-proxy needs to re-add the route — 20-25s on a busy box. Dex, restarted
 # by ensure-dex.sh right after, then could not open the Local Account connector;
 # on Yundera's older tree, where the connector was omitted on a failed probe, the

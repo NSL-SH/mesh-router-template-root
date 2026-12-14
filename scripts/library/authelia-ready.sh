@@ -35,8 +35,30 @@ authelia_pcs_ip() {
         --format '{{with index .NetworkSettings.Networks "pcs"}}{{.IPAddress}}{{end}}' 2>/dev/null || true
 }
 
+# The name Dex reaches Authelia by, and so the Local Account connector's issuer:
+# local-auth.$DOMAIN, the dot form, once the running Authelia carries that alias on
+# authelia-internal; local-auth-$DOMAIN before. The issuer must be a name Dex can
+# resolve, and the alias only arrives when the auth stack is redeployed — which a
+# self-check does AFTER ensure-authelia.sh and ensure-dex.sh have written the
+# connector. Moving the issuer ahead of the alias would leave Dex with a connector
+# it cannot open; ensure-auth-stack.sh rewrites the connector right after the deploy.
+#
+# Authelia answers both names (two session cookies, two SANs, both routed), so
+# either issuer works from the browser's side. Takes the domain, or reads it.
+local_auth_host() {
+    local domain="${1:-}" aliases
+    [ -n "$domain" ] || domain="$(get_env_value DOMAIN)"
+    aliases="$(docker inspect authelia \
+        --format '{{with index .NetworkSettings.Networks "authelia-internal"}}{{range .Aliases}}{{.}} {{end}}{{end}}' \
+        2>/dev/null || true)"
+    case " $aliases" in
+        *" local-auth.$domain "*) echo "local-auth.$domain" ;;
+        *) echo "local-auth-$domain" ;;
+    esac
+}
+
 # Does Authelia serve a discovery document the way Dex asks for it? Dex calls
-# https://local-auth-$DOMAIN on authelia-internal, where the name is Authelia
+# https://$(local_auth_host) on authelia-internal, where the name is Authelia
 # itself, and trusts Authelia's own certificate (rootCAs in the connector, written
 # by ensure-authelia.sh). This is the same request from the host: same name, same
 # listener, same certificate, over pcs.
@@ -46,17 +68,18 @@ authelia_pcs_ip() {
 # Return codes: 0 serving, 1 not serving, 2 cannot tell here (no DOMAIN, no curl,
 # no certificate, no container) — callers treat 2 as "nothing to probe".
 local_auth_discovery_ok() {
-    local domain ip cert="$AUTHELIA_HOME/tls/cert.pem" discovery
+    local domain host ip cert="$AUTHELIA_HOME/tls/cert.pem" discovery
     domain="$(get_env_value DOMAIN)"
     ip="$(authelia_pcs_ip)"
     if [ -z "$domain" ] || [ -z "$ip" ] || [ ! -s "$cert" ] || ! command -v curl >/dev/null 2>&1; then
         return 2
     fi
+    host="$(local_auth_host "$domain")"
     # Captured, not piped: under pipefail, `grep -q` closing the pipe early would
     # fail curl and read as a failed probe.
     discovery="$(curl -sS --max-time 10 \
-            --resolve "local-auth-$domain:443:$ip" --cacert "$cert" \
-            "https://local-auth-$domain/.well-known/openid-configuration" 2>/dev/null || true)"
+            --resolve "$host:443:$ip" --cacert "$cert" \
+            "https://$host/.well-known/openid-configuration" 2>/dev/null || true)"
     grep -q '"issuer"' <<<"$discovery"
 }
 

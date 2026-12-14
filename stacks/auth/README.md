@@ -8,7 +8,7 @@ the stack's web UI.
 | Host | Serves |
 |---|---|
 | `auth.${DOMAIN}` | Dex — **issuer**, login page, `/.well-known/openid-configuration` (also on `auth-${DOMAIN}`, which still routes) |
-| `local-auth-${DOMAIN}` | Authelia — the "Local Account" login and password reset |
+| `local-auth.${DOMAIN}` | Authelia — the "Local Account" login and password reset, and the connector's issuer (also on `local-auth-${DOMAIN}`, which still routes for links mailed before the move) |
 | `auth-console-${DOMAIN}` | auth-console — Account and Access pages (also the Maison **Auth** tile) |
 
 Each host also answers on the `-${PUBLIC_IP_DASH}.${IP_ZONE}` and `.sslip.io` variants.
@@ -192,10 +192,12 @@ The registrar keeps no state: the caller keeps each secret, and a client's regis
 access token is derived from `OIDC_REGISTRATION_TOKEN`. mesh-auth 2.0 removed the
 PTR-attested `POST /register` on `:9092` that AppShield 4.x gates called themselves.
 
-Dex reaches **Authelia** the same way: `extra_hosts` points `local-auth-${DOMAIN}` at
-the host, where this box's Caddy terminates TLS with the mesh certificate. Dex trusts
-that certificate through `SSL_CERT_DIR=/ca`, which **adds** the mesh CA to the image's
-bundle instead of replacing it.
+Dex reaches **Authelia** directly, never through Caddy: on the `authelia-internal`
+network `local-auth.${DOMAIN}` (and the legacy `local-auth-${DOMAIN}`) is an alias of the
+Authelia container, which serves HTTPS with this stack's own self-signed certificate. The
+Local Account connector carries that certificate inline (`rootCAs`), so no mesh CA is
+involved. The connector's issuer is the dot name once Authelia holds that alias, the dash
+name before (`local_auth_host`, `scripts/library/authelia-ready.sh`).
 
 ## On disk
 

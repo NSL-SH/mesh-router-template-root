@@ -414,8 +414,8 @@ routing_host_suffixes() {
 # Each route also gets the dot form <name>.${DOMAIN}, with no proxy labels: the
 # Caddyfile's *.${DOMAIN} site covers it (see routing_domains). The fourth field is a
 # comma list of options:
-#   nodot  keep the dash form only (Dex and Authelia: their issuer URLs are baked into
-#          sessions and tokens);
+#   nodot  keep the dash form only (no platform route uses it since Dex and Authelia
+#          moved their issuers to the dot form);
 #   tls    the upstream serves HTTPS itself. Caddy does not verify its certificate:
 #          the hop stays on the box's docker network, the same trust the plain-HTTP
 #          upstreams get, and the upstream's certificate is its stack's own business;
