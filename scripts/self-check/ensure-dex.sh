@@ -158,10 +158,49 @@ printf '%s\n' "$CONTENT" > "$TMP"
 # REMOVE its file rather than leave a stale one behind when it cannot.
 # A malformed drop-in does the same thing via a YAML parse error.
 #
+# THIS SCRIPT CHECKS TOO, at every render: a drop-in whose issuer's discovery
+# document does not answer is LEFT OUT of this render, with a warning, and its
+# file is kept, so the next run puts it back once the issuer answers. Dex then
+# starts with the connectors that work instead of not at all. Writers checking
+# first is still the rule; this is the backstop for an issuer that goes away
+# LATER. That happens in a migration (mesh migrate.sh): the target runs this
+# self-check while routing is still held on the source and the user apps are
+# down on both boxes, so an issuer served by an app of this box (the Yundera
+# demo's Open Entry) answers nowhere. Without the check Dex died there, and the
+# target's self-check failed every time (staging demo, 2026-12-14).
+# authelia.yaml is not probed: its issuer is this box's own Authelia, which is
+# waited for before Dex starts (wait_for_authelia), and a public probe during a
+# migration would reach the source.
+#
 # Two more rules: keep the shape above, and never reuse a connector id that is
 # already taken — `authelia` is the Local Account's, and Dex rejects duplicate
 # ids at startup.
 # ---------------------------------------------------------------------------
+# Does this issuer serve its discovery document? Three tries, 5 s apart, to ride
+# out a Caddy reload; the issuer must name itself in the answer, so a gate or a
+# catch-all page that answers 200 does not pass.
+issuer_answers() {
+    local issuer="${1%/}" try body
+    for try in 1 2 3; do
+        # Read into a variable, not piped into grep -q: under pipefail an early
+        # grep exit would fail curl with SIGPIPE and read as "down".
+        body="$(curl -fsS --max-time 10 "$issuer/.well-known/openid-configuration" 2>/dev/null || true)"
+        [[ "$body" == *'"issuer"'* ]] && return 0
+        [ "$try" -lt 3 ] && sleep 5
+    done
+    return 1
+}
+
+# The drop-in's issuers that do not answer, space-separated ("" = all answer).
+dropin_dead_issuers() {
+    local content="$1" issuer dead=""
+    while IFS= read -r issuer; do
+        [ -n "$issuer" ] || continue
+        issuer_answers "$issuer" || dead="${dead:+$dead }$issuer"
+    done < <(sed -nE 's/^[[:space:]]+issuer:[[:space:]]*["'\'']?([^"'\'' ]+)["'\'']?[[:space:]]*$/\1/p' <<<"$content")
+    printf '%s' "$dead"
+}
+
 CONNECTOR_COUNT=0
 CONNECTORS_D="$DEX_ROOT/connectors.d"
 mkdir -p "$CONNECTORS_D"
@@ -169,12 +208,21 @@ shopt -s nullglob
 for dropin in "$CONNECTORS_D"/*.yaml "$CONNECTORS_D"/*.yml; do
     DROPIN_CONTENT="$(cat "$dropin")"
     DROPIN_CONTENT="${DROPIN_CONTENT//\$\{DOMAIN\}/$DOMAIN}"
-    printf '\n%s\n' "$DROPIN_CONTENT" >> "$TMP"
     ITEMS="$(grep -c '^  - ' <<<"$DROPIN_CONTENT" || true)"
     if [ "${ITEMS:-0}" -eq 0 ]; then
+        printf '\n%s\n' "$DROPIN_CONTENT" >> "$TMP"
         log_warn "Drop-in $(basename "$dropin") declares no connector item (no line starting with '  - ')"
         continue
     fi
+    if [ "$(basename "$dropin")" != "authelia.yaml" ]; then
+        DEAD="$(dropin_dead_issuers "$DROPIN_CONTENT")"
+        if [ -n "$DEAD" ]; then
+            log_warn "Drop-in $(basename "$dropin") left out of this render: its issuer does not answer ($DEAD)."
+            log_warn "  Dex would refuse to start with it. The file is kept; the next run adds it back once the issuer answers."
+            continue
+        fi
+    fi
+    printf '\n%s\n' "$DROPIN_CONTENT" >> "$TMP"
     CONNECTOR_COUNT=$((CONNECTOR_COUNT + ITEMS))
     log_info "Added drop-in Dex connector(s) from $(basename "$dropin")"
 done
