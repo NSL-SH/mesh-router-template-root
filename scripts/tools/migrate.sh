@@ -28,7 +28,8 @@
 # KNOBS (mesh .env):
 #   PLATFORM_PROJECTS          the AppData folders that are platform, not user apps
 #   MIGRATE_TARGET_SELF_CHECK  a second self-check to run on the target after the
-#                              mesh one (an operator's own template)
+#                              mesh one (an operator's own template); both run at
+#                              target_up, and once more after verify_domain
 #   MIGRATE_HOLD_LOCKS         extra flock files to hold for the whole run, so an
 #                              operator's own nightly self-check skips meanwhile
 #   MIGRATE_REQUIRE_SEALED_TARGET=1  refuse a target that someone else can still log
@@ -310,6 +311,21 @@ r_target_up() {
     bash "$scripts/tools/env-file-manager.sh" set MESH_ROUTING_HOLD "$hold" "$env_file" >/dev/null || return 1
     bash "$scripts/self-check.sh" || rc=$?
     if [ "$rc" -eq 0 ] && [ -n "$box_check" ]; then
+        bash "$box_check" || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        echo "--- last lines of $log_file on the target ---"
+        tail -n 60 "$log_file" 2>/dev/null || true
+    fi
+    return "$rc"
+}
+
+# The same self-checks once more, after the cutover: no hold, the domain reaches
+# this box, its apps are up.
+r_settle() {
+    local scripts="$1" box_check="$2" log_file="$3" rc=0
+    bash "$scripts/self-check.sh" || rc=$?
+    if [ -n "$box_check" ]; then
         bash "$box_check" || rc=$?
     fi
     if [ "$rc" -ne 0 ]; then
@@ -724,11 +740,28 @@ step_verify_domain() {
         if [ -n "$agent" ] && [ -z "$other" ] \
             && curl -fsS --max-time 10 "https://mesh-console-$DOMAIN/api/health" >/dev/null 2>&1; then
             STEP_MSG[verify_domain]="$DOMAIN is served by $TARGET_IP"
+            settle_target
             return 0
         fi
         sleep 10
     done
     fail "$DOMAIN does not reach the target after 5 minutes"
+}
+
+# The target's self-checks once more, now that the domain reaches it. target_up ran
+# them with routing held and the user apps down on both boxes, so whatever depends
+# on those was deferred: ensure-dex.sh leaves out a connector whose issuer did not
+# answer (one served by an app of this box, the Yundera demo's Open Entry), and
+# with no Dex the gates keep their old client. Without this run they waited for
+# the nightly self-check. NOT FATAL: the box is already cut over and serving, and
+# a rollback now would cost more than what this run fixes; the nightly run retries.
+settle_target() {
+    if run_logged remote_fn 2400 r_settle "$SCRIPTS_DIR" "${MIGRATE_TARGET_SELF_CHECK:-}" \
+        "$MESH_ROOT/log/mesh.log"; then
+        return 0
+    fi
+    log_warn "The target's self-check after the cutover reported failures (see the log); its nightly self-check retries"
+    STEP_MSG[verify_domain]+="; its self-check after the cutover reported failures"
 }
 
 step_retire() {
