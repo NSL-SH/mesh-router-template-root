@@ -197,6 +197,14 @@ oidc_gate_register() {
             401 | 404)
                 _og_log info "oidc-gate: client $id is gone from the registrar ($status); registering $name again"
                 ;;
+            503)
+                # No Dex right now, as for a registration below: the gate keeps its
+                # client and the update is retried at the next run. Seen on a migration
+                # target, where ensure-dex.sh leaves out a connector whose issuer is
+                # down and the box may be left with none.
+                _og_log info "oidc-gate: sign-in is not available on this box right now (no Dex); $name keeps its client until it is"
+                return 2
+                ;;
             *)
                 _og_log warn "oidc-gate: updating client $id failed (${status:-no answer}): ${body:0:300}"
                 return 1
