@@ -246,6 +246,12 @@ else
     maison_cli settings release oidc 2>/dev/null || true
 fi
 
+# The "Create your local account" notification (library/common.sh): ensure-authelia.sh
+# reports it too, but on a first install Maison is not running yet at that point, so
+# this is where a new box gets it. Never fails this script; a Maison older than the
+# `incident` verb is skipped.
+report_local_account_incident
+
 if [ "$CLI_FAILED" -ne 0 ]; then
     log_error "Maison refused one or more managed settings (see above)"
     exit 1

@@ -193,7 +193,9 @@ hash_password() {
 # Deliberately a property of the FILE rather than of a particular username, so it
 # survives the rename that `claim` performs and stays correct once there are
 # several accounts. ensure-authelia.sh evaluates the same predicate to decide whether
-# to offer the Local Account connector — keep the two in sync.
+# to offer the Local Account connector, and report_local_account_incident()
+# (library/common.sh) to raise or clear Maison's "Create your local account"
+# notification — keep the three in sync.
 is_claimed() {
     local enabled
     enabled="$(yq '[.users[] | select(.disabled != true)] | length' "$USERS_DB" 2>/dev/null || echo 0)"

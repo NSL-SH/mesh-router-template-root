@@ -1004,3 +1004,73 @@ register_platform_gate_before_deploy() {
     register_platform_gates_possible || return 0
     register_platform_gate "$1" "$2" || true
 }
+
+# --- the "Create your local account" notification ----------------------------
+# Raised in Maison (`maison incident set/clear`) while the local account is unclaimed
+# AND another login exists on the box (a deployment's drop-in connector, e.g. Yundera
+# Login's yundera.yaml): the owner can already sign in, but has no door that works
+# when that other login is down. Unclaimed with no other login there is no one to
+# tell (nobody can open the dashboard; the deployment's own setup flow covers it), so
+# the notification is cleared, as it is once the account is claimed.
+#
+# This template owns the claimed/unclaimed rule, so it is the reporter: Maison never
+# infers it. Called from write_local_account_connector (every self-check and every
+# `--connector-only` run: claim, onboarding reset) and from ensure-maison-stack.sh
+# once Maison is up (on a first install it is not running yet when ensure-authelia
+# runs).
+#
+# The button: ACCOUNT_SETUP_URL in the mesh .env (an operator layer writes it;
+# template-root: the admin app's account step). Empty, the notification has none.
+#
+# Never fails the caller: a Maison older than the `incident` verb, or not running,
+# is skipped silently; a refused call only warns. Always returns 0.
+#
+# Claimed-ness: same predicate as write_local_account_connector (ensure-authelia.sh)
+# and is_claimed (tools/authelia-user-manager.sh) — keep the three in sync. Here,
+# on any doubt (no yq, unreadable or malformed users DB) the account counts as
+# claimed: the notification is then cleared, never raised on a guess.
+LOCAL_ACCOUNT_INCIDENT_ID="auth.local-account"
+report_local_account_incident() {
+    local users_db="${1:-$AUTHELIA_HOME/users_database.yml}"
+    local help claimed=1 enabled="" other=0 other_name="" f url
+
+    help="$(docker exec maison-app maison help 2>&1)" || return 0
+    case "$help" in *incident*) ;; *) return 0 ;; esac
+
+    if [ -f "$users_db" ] && command -v yq >/dev/null 2>&1; then
+        if enabled="$(yq -e '[.users[] | select(.disabled != true)] | length' "$users_db" 2>/dev/null)"; then
+            [ "$enabled" -gt 0 ] 2>/dev/null || claimed=0
+        fi
+    fi
+
+    if [ "$claimed" = "0" ]; then
+        for f in "$DEX_HOME"/connectors.d/*.yaml "$DEX_HOME"/connectors.d/*.yml; do
+            [ -f "$f" ] || continue
+            case "$(basename "$f")" in authelia.yaml | demo-open-entry.yaml) continue ;; esac
+            if grep -q '^  - ' "$f" 2>/dev/null; then
+                other=1
+                # The connector's display name ("Yundera Login"), for the detail text.
+                other_name="$(sed -n 's/^    name:[[:space:]]*//p' "$f" 2>/dev/null | head -n 1 | tr -d '"'"'"'\r')" || true
+                break
+            fi
+        done
+    fi
+
+    if [ "$claimed" = "0" ] && [ "$other" = "1" ]; then
+        url="$(get_env_value ACCOUNT_SETUP_URL 2>/dev/null || true)"
+        local args=(incident set "$LOCAL_ACCOUNT_INCIDENT_ID" --kind auth.local-account
+            --severity warning --title "Create your local account")
+        [ -z "$url" ] || args+=(--action-url "$url")
+        if printf 'You sign in with %s today. A local account, kept on this box, lets you sign in even when %s is unavailable.\n' \
+                "${other_name:-another login service}" "${other_name:-that service}" \
+            | docker exec -i maison-app maison "${args[@]}" >/dev/null 2>&1; then
+            log_info "Local account unclaimed; notified the owner in Maison"
+        else
+            log_warn "Maison refused the local-account notification (incident set $LOCAL_ACCOUNT_INCIDENT_ID)"
+        fi
+    else
+        docker exec maison-app maison incident clear "$LOCAL_ACCOUNT_INCIDENT_ID" >/dev/null 2>&1 \
+            || log_warn "Maison refused to clear the local-account notification (incident clear $LOCAL_ACCOUNT_INCIDENT_ID)"
+    fi
+    return 0
+}

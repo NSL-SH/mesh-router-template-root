@@ -148,6 +148,25 @@ there is no Local Account connector yet. In that state:
   `ensure-authelia.sh --connector-only` and then `ensure-dex.sh`, which writes the
   drop-in and starts Dex immediately.
 
+### The "Create your local account" notification
+
+The template owns the claimed/unclaimed rule, so it also tells the owner about it:
+Maison never infers it. `report_local_account_incident` (`scripts/library/common.sh`)
+reads the same predicate as the connector step (at least one user in
+`users_database.yml` not `disabled`; on any doubt, claimed) and the drop-ins:
+
+| Local account | Another login in `connectors.d/` | Maison notification `auth.local-account` |
+|---|---|---|
+| claimed | any | cleared |
+| unclaimed | yes (a drop-in other than `authelia.yaml` and `demo-open-entry.yaml` with a connector item, e.g. Yundera Login's `yundera.yaml`) | raised, warning: "Create your local account", with a button to `ACCOUNT_SETUP_URL` when the mesh `.env` sets it |
+| unclaimed | no | cleared (nobody can sign in to read it; the deployment's own setup covers that state) |
+
+It runs at the end of the connector step (every self-check, and every
+`ensure-authelia.sh --connector-only`: a `claim`, an onboarding reset) and again at the
+end of `ensure-maison-stack.sh`, since on a first install Maison is not running yet
+when ensure-authelia runs. A Maison without the `incident` CLI verb is skipped, and a
+refused call only warns: it never fails the self-check.
+
 ## How an app logs in
 
 Every app's OIDC client is registered for it, over the registrar's RFC 7591 endpoint: by

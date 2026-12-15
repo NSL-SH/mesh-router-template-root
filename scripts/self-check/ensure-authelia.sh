@@ -223,8 +223,10 @@ ensure_local_auth_cert() {
 # owner's only door; guessing "claimed" on a fresh box merely shows a button that
 # does not work yet. The asymmetry is deliberate.
 #
-# Keep the predicate in sync with is_claimed() in tools/authelia-user-manager.sh
-# (and Yundera/template-root tools/onboarding.sh).
+# Keep the predicate in sync with is_claimed() in tools/authelia-user-manager.sh,
+# report_local_account_incident() in library/common.sh (which evaluates it again for
+# Maison's "Create your local account" notification, raised or cleared at the end of
+# this function) and Yundera/template-root tools/onboarding.sh.
 #
 # The file carries the connector's client secret (AUTHELIA_DEX_SECRET), so it is
 # 0600; ensure-dex.sh hands the whole Dex tree to uid 1001.
@@ -248,6 +250,7 @@ write_local_account_connector() {
         else
             log_info "Local account is unclaimed; no Local Account connector until it is claimed"
         fi
+        report_local_account_incident "$USERS_DB"
         return 0
     fi
 
@@ -347,6 +350,10 @@ YAML
             log_warn "  Dex may fail to open the Local Account connector. Check 'docker logs authelia'."
         fi
     fi
+
+    # Maison's "Create your local account" notification follows the same claimed-ness
+    # (library/common.sh). Never fails this script.
+    report_local_account_incident "$USERS_DB"
 }
 
 if [ "${1:-}" = "--connector-only" ]; then
