@@ -203,7 +203,11 @@ the gate scripts' one-shot curl, created by `ensure_oidc_registration_network`),
 
 Each stack's ensure-script registers its gate's client right before its deploy
 (`scripts/library/oidc-gate.sh`, the same endpoint and rules) and keeps it in that stack's
-`.stack.env`; `ensure-gate-clients.sh` catches up afterwards. The browser goes to
+`.stack.env`; `ensure-gate-clients.sh` catches up afterwards. A gate deployed while
+there was no Dex (an unclaimed box) has no client yet: whenever `ensure-dex.sh` **starts**
+Dex — a claim, or the first drop-in connector a host template writes — it runs that
+catch-up at once, which retries for up to a minute while the new Dex is not serving yet
+(the registrar answers 503 until then). The browser goes to
 `auth.${DOMAIN}`, Dex shows the connector chooser and sends the user on to Authelia (or
 another connector), then back.
 

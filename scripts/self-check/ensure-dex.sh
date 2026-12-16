@@ -293,8 +293,17 @@ elif [ -f "$AUTH_STACK_DIR/docker-compose.yml" ]; then
         wait_for_authelia
     fi
     echo "Starting dex ($CONNECTOR_COUNT connector(s))"
-    stack_compose "$AUTH_STACK_DIR" up -d --quiet-pull --no-deps dex \
-        || log_warn "Could not start dex; the next ensure-auth-stack.sh run brings it up"
+    if stack_compose "$AUTH_STACK_DIR" up -d --quiet-pull --no-deps dex; then
+        # The gates already deployed skipped their client while there was no Dex
+        # ("no Dex yet"). Register them now, whoever started Dex — a claim, a drop-in
+        # a host template writes (Yundera Login, the demo's open entry) — or maison,
+        # mesh-console and auth-console answer "Invalid client_id" until the next
+        # self-check. Idempotent; it waits for the new Dex to serve.
+        bash "$SELF_DIR/ensure-gate-clients.sh" \
+            || log_warn "ensure-gate-clients.sh failed; the gates get their clients at the next self-check"
+    else
+        log_warn "Could not start dex; the next ensure-auth-stack.sh run brings it up"
+    fi
 else
     echo "The auth stack is not deployed yet; ensure-auth-stack.sh brings dex up"
 fi
