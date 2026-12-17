@@ -454,26 +454,22 @@ x-compose-app:
     uninstallable: false
     # Updated by the template that deploys it, not from a store: no row on Maison's Updates page.
     updatable: false
-  # BACKED UP (doc/volumes.md): this folder is the box's persistent identity state.
+  # PERSISTENT, BUT NOT BACKED UP YET (doc/volumes.md): this folder is the box's
+  # persistent identity state.
   #   authelia/   the local account, its 2FA devices, Authelia's secrets
   #   dex/dex.db  the OIDC clients Maison and the gates registered; a lost one is not
   #               re-registered until its caller's record changes (ensure-dex.sh)
   #   .stack.env  the stack's minted secrets (DEX_SESSION_KEY, OIDC_REGISTRATION_TOKEN, ...)
-  # Everything semi-transient is in a named volume instead, outside the backup.
+  # Everything semi-transient is in a named volume instead.
   #
-  # The price: Maison's backup stops the stack for its consistent pass, so sign-in is
-  # unavailable for those seconds of the nightly run (the folder is a few MB). Apps
-  # already signed in keep their gate sessions. Maison brings the stack back with a
-  # plain `compose up -d`; on a box with no Dex connector yet (unclaimed) that starts a
-  # Dex that cannot run until the next self-check scales it back to 0, exactly as the
-  # tile's Restart does.
-  #
-  # dex/config.yaml, connectors.d/ and frontend/ are re-rendered by the self-check but
-  # NOT excluded: they are small, and a restore that brought them back empty would
-  # leave Dex unable to start until that self-check. The one exclusion is the gate's
-  # pre-2026-12 session folder, left behind by the move to a named volume and read by
-  # nothing.
+  # skip: true until Maison can bring this stack back up without breaking it. A backup
+  # stops the stack and starts it again through Maison, and Maison's route sync
+  # (stackup.SyncRoutes) rewrites docker-compose.override.yml before every start: it
+  # keeps only the first name of each service the template rendered there (12 labels
+  # down to 3). Dex loses its issuer auth.${DOMAIN}, Authelia loses local-auth.${DOMAIN}
+  # (Dex drops that connector), and local sign-in fails until the next self-check
+  # re-renders the file. Seen on wisera 2026-12-17, the first backup with skip: false.
+  # The tile's Restart goes through the same path. When that is fixed: skip: false,
+  # exclude auth-console/gate-data/ (the gate's pre-2026-12 session folder).
   backup:
-    skip: false
-    exclude:
-      - auth-console/gate-data/
+    skip: true

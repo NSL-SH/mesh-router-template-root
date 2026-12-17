@@ -243,9 +243,10 @@ ${DATA_ROOT}/AppData/auth/
 docker volume auth_auth-console-gate-data   the console gate's sessions (uid 65534)
 ```
 
-**This folder is backed up** by Maison (`backup` in the compose file; `doc/volumes.md`).
-The nightly run stops the stack for a few seconds. The gate's sessions are in a named
-volume, outside the backup.
+**This folder is persistent but not backed up yet** (`backup: skip` in the compose file;
+`doc/volumes.md`). A Maison backup restarts the stack through Maison, whose route sync
+strips the routes this template writes into `docker-compose.override.yml`, so the
+backup stays off until that is fixed. The gate's sessions are in a named volume.
 
 Losing `authelia/` puts the box back to **unclaimed**. It is recoverable over SSH,
 but the account is gone. Losing `dex.db` costs a re-login on each app, and the SSO of

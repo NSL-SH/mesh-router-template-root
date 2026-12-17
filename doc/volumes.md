@@ -72,10 +72,10 @@ later release removes them).
 | mesh | `data/ca` | semi-transient, **shared**: the auth stack reads it | bind | no |
 | mesh | `data/caddy/data` | semi-transient (ACME state), **shared**: Maison copies certificates from it (`cert-store`) | bind | no |
 | mesh | `data/caddy/log` | semi-transient, **shared**: CrowdSec reads it | bind | no |
-| auth | `authelia/` | **persistent**: the local account, 2FA devices, secrets | bind | **yes** |
-| auth | `dex/dex.db` | **persistent**: the OIDC clients apps registered (a lost one is not re-registered until its caller's record changes) | bind | **yes** |
-| auth | `dex/config.yaml`, `connectors.d/`, `frontend/` | rendered config | bind | yes (small; keeps a restore startable) |
-| auth | `.stack.env` | **persistent**: the stack's minted secrets | file in the folder | **yes** |
+| auth | `authelia/` | **persistent**: the local account, 2FA devices, secrets | bind | **not yet** (see below) |
+| auth | `dex/dex.db` | **persistent**: the OIDC clients apps registered (a lost one is not re-registered until its caller's record changes) | bind | **not yet** |
+| auth | `dex/config.yaml`, `connectors.d/`, `frontend/` | rendered config | bind | not yet (to be included: keeps a restore startable) |
+| auth | `.stack.env` | **persistent**: the stack's minted secrets | file in the folder | **not yet** |
 | auth | `auth_auth-console-gate-data` | semi-transient (sessions) | named volume | no |
 | maison | `maison_gate-data` | semi-transient (sessions, MCP OAuth state) | named volume | no |
 | maison | `${DATA_ROOT}` → `/DATA` | host interface (Maison manages all app data) | bind | n/a |
@@ -83,8 +83,13 @@ later release removes them).
 | guard | `guard_crowdsec-etc`, `guard_crowdsec-data` | semi-transient (hub, credentials, decision database) | named volumes | no |
 | guard | `guard_guard-state`, `guard_guard-sync` | semi-transient (last gateway list, pinned list key) | named volumes | no |
 
-The auth stack is the one platform stack backed up: Maison stops it for the consistent
-pass of the nightly run, so sign-in pauses for those seconds. The mesh, maison and guard
-stacks skip backups and hold no persistent data. Losing the shared bind mounts above costs
+The auth stack holds persistent data and is meant to be backed up, but it still declares
+`backup: skip`: an **open gap**. A backup stops the stack and Maison starts it again, and
+Maison's route sync rewrites the stack's `docker-compose.override.yml` on that start,
+keeping only the first host of each service. Dex loses its issuer `auth.${DOMAIN}` and
+local sign-in breaks until the next self-check (wisera, 2026-12-17). Once Maison leaves a
+platform stack's override alone, the stack switches to `skip: false`, excluding only
+`auth-console/gate-data/`. The mesh, maison and guard stacks skip backups and hold no
+persistent data. Losing the shared bind mounts above costs
 what a lost named volume would (a re-issued certificate, a fresh log); they are bind mounts
 only because another stack reads them.
