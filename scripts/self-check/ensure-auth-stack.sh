@@ -76,23 +76,11 @@ if [ -z "$(get_stack_env_value OIDC_REGISTRATION_TOKEN "$AUTH_STACK_ENV")" ]; th
     echo "Generated OIDC_REGISTRATION_TOKEN"
 fi
 
-# The auth-console gate runs as 65534 and writes sessions.json through a temp file
-# in this directory, so the DIRECTORY must be its own. Created and chowned here,
-# before `up`: left to Docker it would be root-owned. Also what converts a box
-# whose gate used to run as root.
-AUTH_CONSOLE_GATE_UID=65534
-# A gate still running as another user (root, before this) is stopped first: it
-# rewrites sessions.json as ITSELF on shutdown, which would land after the chown
-# below and leave the new gate a file it cannot read — every console login
-# forgotten once. The deploy below starts it again.
-OLD_GATE_USER="$(docker container inspect -f '{{.Config.User}}' auth-console 2>/dev/null || true)"
-if [ -n "$OLD_GATE_USER" ] && [ "$OLD_GATE_USER" != "$AUTH_CONSOLE_GATE_UID:$AUTH_CONSOLE_GATE_UID" ]; then
-    echo "auth-console gate runs as '$OLD_GATE_USER'; stopping it so its sessions can be handed to uid $AUTH_CONSOLE_GATE_UID"
-    docker stop auth-console >/dev/null 2>&1 || true
-fi
-mkdir -p "$AUTH_DIR/auth-console/gate-data"
-chown -R "$AUTH_CONSOLE_GATE_UID:$AUTH_CONSOLE_GATE_UID" "$AUTH_DIR/auth-console/gate-data" 2>/dev/null \
-    || echo "WARN: could not chown auth-console/gate-data to $AUTH_CONSOLE_GATE_UID; the console gate will not persist sessions"
+# The auth-console gate (uid 65534) keeps its sessions in the named volume
+# auth_auth-console-gate-data (doc/volumes.md). Nothing to create here: a new volume
+# takes the image's /data, which AppShield ships owned by 65534, and the migration
+# that moved the old auth-console/gate-data across hands it to 65534 too
+# (migrations/2026-12-17-01-semi-transient-volumes.sh).
 
 dex_id() { docker container inspect -f '{{.Id}}' dex 2>/dev/null || true; }
 DEX_BEFORE="$(dex_id)"

@@ -70,9 +70,11 @@ services:
       # rewrites it in place.
       - ${DATA_ROOT:-/DATA}/AppData/guard/crowdsec/nsl:/etc/crowdsec-nsl:ro
       - ${DATA_ROOT:-/DATA}/AppData/guard/crowdsec/nsl/config.yaml.local:/etc/crowdsec/config.yaml.local:ro
-      # CrowdSec's own state: hub, credentials, the decision database.
-      - ${DATA_ROOT:-/DATA}/AppData/guard/crowdsec/etc:/etc/crowdsec
-      - ${DATA_ROOT:-/DATA}/AppData/guard/crowdsec/data:/var/lib/crowdsec/data
+      # CrowdSec's own state: hub, credentials, the decision database. Named volumes
+      # (doc/volumes.md): semi-transient, CrowdSec re-registers and refills it, and a
+      # new volume starts from the image's own /etc/crowdsec.
+      - crowdsec-etc:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
       # Inputs. The host journal through journalctl --root=/host (persistent or
       # volatile, whichever the host keeps) and Caddy's access log (MESH_ACCESS_LOG).
       - /var/log/journal:/host/var/log/journal:ro
@@ -108,7 +110,7 @@ services:
       BOUNCER_KEY: ${GUARD_BOUNCER_KEY}
     volumes:
       # The backend's last gateway list: enforcement survives a backend outage at boot.
-      - ${DATA_ROOT:-/DATA}/AppData/guard/state:/var/lib/mesh-router-guard
+      - guard-state:/var/lib/mesh-router-guard
     depends_on:
       - crowdsec
 
@@ -134,10 +136,19 @@ services:
       # off: no fleet bans or public lists here, local detection only.
       GUARD_IMPORT: ${MESH_GUARD_IMPORT:-on}
     volumes:
-      # sync.json: the pinned list key and what the last runs did (tools/guard.sh).
-      - ${DATA_ROOT:-/DATA}/AppData/guard/state/sync:/var/lib/mesh-router-guard
+      # sync.json: the pinned list key and what the last runs did (tools/guard.sh,
+      # which reads it through the volume's host path).
+      - guard-sync:/var/lib/mesh-router-guard
     depends_on:
       - crowdsec
+
+# Semi-transient state (doc/volumes.md): everything this stack keeps. Its folder holds
+# only the rendered config (crowdsec/nsl) and .stack.env.
+volumes:
+  crowdsec-etc:    # hub, local and online API credentials
+  crowdsec-data:   # the decision database
+  guard-state:     # mesh-router-guard's last gateway list
+  guard-sync:      # guard-sync's pinned list key and run history
 
 # A System tile in Maison. Not stoppable from there: stopping it lifts every ban.
 x-compose-app:
@@ -163,6 +174,6 @@ x-compose-app:
     uninstallable: false
     # Updated by the template that deploys it, not from a store.
     updatable: false
-  # Only CrowdSec's decision database: rebuilt by itself, not worth a backup's stop.
+  # Nothing persistent: the state is in named volumes, the folder is rendered config.
   backup:
     skip: true

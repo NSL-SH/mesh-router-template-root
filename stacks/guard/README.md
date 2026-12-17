@@ -62,7 +62,7 @@ brute-force scenarios' job. Its bans stay on the box as well.
 - **Import** (`MESH_GUARD_IMPORT`, default on): the fleet bans plus three public lists merged by
   the backend: Spamhaus DROP, DShield (SANS ISC) and blocklist.de,
   ~25 k entries. The list is Ed25519-signed; the key is pinned at first use
-  (`state/sync/sync.json`). Each entry becomes a CrowdSec decision with origin `nsl-fleet` or
+  (`sync.json` in the `guard_guard-sync` volume). Each entry becomes a CrowdSec decision with origin `nsl-fleet` or
   `nsl-<list>`, renewed about every two days while listed, deleted once delisted, and lapsing on
   its own if the backend stops answering. A value any allowlist here covers is never imported:
   the local API skips its allowlist check for imported decisions, so `guard-sync` does it.
@@ -104,10 +104,14 @@ Login attempts themselves are limited by Authelia (`regulation`, by user and by 
 | Path | Owner |
 |---|---|
 | `crowdsec/nsl/` | The template (`stacks/guard/crowdsec/`): acquisition, ban profiles, local scenarios, the simulation list, the `config.yaml.local` overlay, the entrypoint and the SSO allowlist reader. Rewritten every self-check; a change recreates `crowdsec` |
-| `crowdsec/etc/`, `crowdsec/data/` | CrowdSec: hub, credentials, decision database. Deleting them starts it from scratch |
-| `state/` | mesh-router-guard: the backend's last gateway list, so enforcement survives a backend outage at boot |
-| `state/sync/sync.json` | guard-sync: the pinned list key and what its last report and import did |
 | `.stack.env` | `GUARD_BOUNCER_KEY`, `GUARD_SYNC_PASSWORD` (guard-sync's machine on the local API), minted once |
+| volumes `guard_crowdsec-etc`, `guard_crowdsec-data` | CrowdSec: hub, credentials, decision database. Removing them starts it from scratch |
+| volume `guard_guard-state` | mesh-router-guard: the backend's last gateway list, so enforcement survives a backend outage at boot |
+| volume `guard_guard-sync` | guard-sync: `sync.json`, the pinned list key and what its last report and import did |
+
+The state is in named volumes, not in this folder: it is semi-transient, never backed up
+and not carried by a migration (`doc/volumes.md`). Until 2026-12 it was `crowdsec/etc/`,
+`crowdsec/data/`, `state/` and `state/sync/` here; those copies are no longer read.
 
 ## Operating
 

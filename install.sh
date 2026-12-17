@@ -1025,11 +1025,14 @@ fi
 # APP_DIR now holds everything for this stack; the rest of the tree
 # (data, template, scripts, log) lives under ${DATA_ROOT}/AppData/mesh.
 echo "[..] Creating directories..."
+# data/certs and data/usage are only mount points now (Mesh Console mounts the
+# `certs` and `usage` volumes there); the state itself is in named volumes,
+# see doc/volumes.md.
 mkdir -p "$APP_DIR" "$DATA_ROOT" \
   "$MESH_ROOT/data/certs" \
+  "$MESH_ROOT/data/usage" \
   "$MESH_ROOT/data/ca" \
   "$MESH_ROOT/data/caddy/data" \
-  "$MESH_ROOT/data/caddy/config" \
   "$MESH_ROOT/data/caddy/log" \
   "$MESH_ROOT/log" \
   "$SCRIPTS_DIR" "$TEMPLATE_DIR"

@@ -78,7 +78,9 @@ status)
     enabled=false
     [ "$MESH_GUARD_VALUE" = "on" ] && enabled=true
     sync='null'
-    [ -s "$GUARD_DIR/state/sync/sync.json" ] && sync="$(jq -c . "$GUARD_DIR/state/sync/sync.json" 2>/dev/null || echo null)"
+    # guard-sync's state is the named volume guard_guard-sync (doc/volumes.md).
+    sync_file="$(volume_path guard guard-sync)/sync.json"
+    [ -s "$sync_file" ] && sync="$(jq -c . "$sync_file" 2>/dev/null || echo null)"
     report="$(get_env_value MESH_GUARD_REPORT)"
     import="$(get_env_value MESH_GUARD_IMPORT)"
     if ! running; then

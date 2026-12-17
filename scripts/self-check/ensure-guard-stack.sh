@@ -48,7 +48,9 @@ SELF_TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SRC_CONFIG="$SELF_TREE/stacks/guard/crowdsec"
 [ -d "$SRC_CONFIG" ] || SRC_CONFIG="$TEMPLATE_DIR/stacks/guard/crowdsec"
 DEST_CONFIG="$GUARD_DIR/crowdsec/nsl"
-mkdir -p "$DEST_CONFIG" "$GUARD_DIR/crowdsec/etc" "$GUARD_DIR/crowdsec/data" "$GUARD_DIR/state"
+# CrowdSec's and the guard's own state are named volumes (doc/volumes.md); only the
+# rendered config lives on the host.
+mkdir -p "$DEST_CONFIG"
 
 # Copy in place (cat >, not mv): config.yaml.local is a single-file bind mount, pinned
 # to its inode. Files the template no longer ships are removed.
@@ -79,7 +81,6 @@ if [ -z "$BACKEND_URL" ]; then
     # the safe side (see mesh-router-guard's README).
     log_warn "No PROVIDER_STR: mesh-router-guard cannot read the gateway list and will not enforce bans"
 fi
-mkdir -p "$GUARD_DIR/state/sync"
 
 # Maison's dashboard hosts, for sso-allowlist.sh: maison-<suffix> on every routing
 # domain and maison.<domain> (stacks/maison/routes), plus the Caddyfile's root sites

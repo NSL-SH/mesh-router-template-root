@@ -189,13 +189,22 @@ ${DATA_ROOT}/AppData/mesh/
 ├── scripts/                      live scripts — self-check.sh, library/, self-check/, tools/, migrations/
 ├── migration-markers/            one marker per applied migration
 ├── log/mesh.log                  self-check log (logrotate: daily, 7 days)
-├── data/
-│   ├── certs/                    mesh cert + key — agent writes, Caddy reads :ro (re-fetched at agent start)
-│   ├── ca/                       the mesh CA alone — agent writes, Dex reads :ro
-│   └── caddy/{data,config}       Caddy's ACME state — cache, rebuilt on loss (Let's Encrypt rate limits apply)
-└── mesh-console/gate-data/       the console gate's sessions
-docker volume mesh_smtp-data      mail delivery stats
+└── data/
+    ├── ca/                       the mesh CA alone — agent writes, Dex reads :ro
+    ├── caddy/data/               Caddy's ACME state — cache, rebuilt on loss (Let's Encrypt rate
+    │                             limits apply); a bind mount because Maison copies certificates from it
+    ├── caddy/log/                Caddy's access log — CrowdSec reads it
+    └── certs/  usage/            empty mount points for Mesh Console (the state is in volumes)
+
+docker volume mesh_certs                    mesh cert + key — agent writes, Caddy and Mesh Console read (re-fetched at agent start)
+docker volume mesh_usage                    usage-report state (data/usage/state.json in Mesh Console)
+docker volume mesh_caddy-config             Caddy's autosaved config
+docker volume mesh_mesh-console-gate-data   the console gate's sessions
+docker volume mesh_smtp-data                mail delivery stats
 ```
+
+The volumes hold semi-transient state: never backed up, left behind by a migration, rebuilt
+or costing a sign-in when lost (`doc/volumes.md`).
 
 `.env` is the only state that matters. It holds `PROVIDER_STR` and
 `MESH_CONSOLE_ASSERTION_SECRET`. The auth stack's

@@ -293,11 +293,10 @@ services:
     hostname: auth-console
     restart: unless-stopped
     logging: *logging
-    # Unprivileged: the gate needs nothing but its own /data. ensure-auth-stack.sh
-    # creates gate-data and gives it to this uid before the stack comes up — left
-    # to Docker the directory would be root-owned, and a non-root gate then fails
-    # to persist sessions without saying so ("[session] save failed: permission
-    # denied", every login forgotten on restart).
+    # Unprivileged: the gate needs nothing but its own /data, the named volume below.
+    # A new volume is populated from the image's /data, which AppShield ships owned
+    # by 65534; a gate that cannot write there fails to persist sessions without
+    # saying so ("[session] save failed: permission denied").
     user: "65534:65534"
     cpu_shares: 40
     mem_limit: 128m
@@ -336,7 +335,8 @@ services:
     # OIDC_INTERNAL_ISSUER_URL above — see the mesh-console gate in the mesh stack's
     # docker-compose.yml.
     volumes:
-      - ${DATA_ROOT:-/DATA}/AppData/auth/auth-console/gate-data:/data
+      # Login sessions: a named volume, outside the backed-up folder (doc/volumes.md).
+      - auth-console-gate-data:/data
     depends_on:
       - auth-console-app
     networks:
@@ -427,10 +427,15 @@ networks:
     name: authelia-internal
     internal: true
 
+# Semi-transient state (doc/volumes.md): not in ${DATA_ROOT}/AppData/auth, so not in
+# this stack's backup, and left behind by a migration.
+volumes:
+  auth-console-gate-data:   # auth-console gate sessions
+
 # Tiles the stack in Maison's System grid (`view` is only the grid on a current
 # Maison; older images derive the lifecycle guard from it, so it stays). Every login
 # on the box goes through this stack, so it declares itself neither stoppable nor
-# uninstallable, and opts out of backups. The tile opens auth-console; webui-host is
+# uninstallable. It IS backed up (see `backup` below). The tile opens auth-console; webui-host is
 # the only field Maison substitutes ${DOMAIN} into, and it must match the gate's route
 # (stacks/auth/routes).
 x-compose-app:
@@ -449,7 +454,26 @@ x-compose-app:
     uninstallable: false
     # Updated by the template that deploys it, not from a store: no row on Maison's Updates page.
     updatable: false
-  # A backup stops the app, and with it every login on the box. `skip` also closes
-  # the manual Backups-tab path.
+  # BACKED UP (doc/volumes.md): this folder is the box's persistent identity state.
+  #   authelia/   the local account, its 2FA devices, Authelia's secrets
+  #   dex/dex.db  the OIDC clients Maison and the gates registered; a lost one is not
+  #               re-registered until its caller's record changes (ensure-dex.sh)
+  #   .stack.env  the stack's minted secrets (DEX_SESSION_KEY, OIDC_REGISTRATION_TOKEN, ...)
+  # Everything semi-transient is in a named volume instead, outside the backup.
+  #
+  # The price: Maison's backup stops the stack for its consistent pass, so sign-in is
+  # unavailable for those seconds of the nightly run (the folder is a few MB). Apps
+  # already signed in keep their gate sessions. Maison brings the stack back with a
+  # plain `compose up -d`; on a box with no Dex connector yet (unclaimed) that starts a
+  # Dex that cannot run until the next self-check scales it back to 0, exactly as the
+  # tile's Restart does.
+  #
+  # dex/config.yaml, connectors.d/ and frontend/ are re-rendered by the self-check but
+  # NOT excluded: they are small, and a restore that brought them back empty would
+  # leave Dex unable to start until that self-check. The one exclusion is the gate's
+  # pre-2026-12 session folder, left behind by the move to a named volume and read by
+  # nothing.
   backup:
-    skip: true
+    skip: false
+    exclude:
+      - auth-console/gate-data/

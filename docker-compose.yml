@@ -74,10 +74,16 @@ services:
       - DOMAIN=${DOMAIN}
       - USAGE_STATE_PATH=/app/usage/state.json
     volumes:
-      - ${DATA_ROOT:-/DATA}/AppData/mesh/data/certs:/app/data
+      # Named volumes, not AppData (doc/volumes.md): the certificate and key are
+      # re-fetched at every agent start, and the usage state is a counter. Neither is
+      # backed up nor carried by a migration. Until 2026-12 both were data/certs and
+      # data/usage, copied across by migrations/2026-12-17-01-semi-transient-volumes.sh.
+      - certs:/app/data
       # Read-write: this is where the agent WRITES the CA, per CA_CERT_PATH above.
+      # A bind mount still: the auth stack reads it, and a named volume cannot be
+      # shared across compose projects without becoming external.
       - ${DATA_ROOT:-/DATA}/AppData/mesh/data/ca:/app/ca
-      - ${DATA_ROOT:-/DATA}/AppData/mesh/data/usage:/app/usage
+      - usage:/app/usage
     networks:
       pcs: null
 
@@ -101,9 +107,14 @@ services:
       # Docker would create a directory at this path and Caddy would fail to
       # start, so both the sync and install.sh treat it as a required file.
       - ${DATA_ROOT:-/DATA}/AppData/mesh/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ${DATA_ROOT:-/DATA}/AppData/mesh/data/certs:/certs:ro
+      - certs:/certs:ro
+      # A bind mount on purpose, though it is semi-transient (ACME state, rebuilt on
+      # loss): it is shared. Maison reads certificates from it for the apps that ask
+      # for a copy (`cert-store` in routing_setting_json, library/common.sh), and
+      # Maison sees the host through /DATA only.
       - ${DATA_ROOT:-/DATA}/AppData/mesh/data/caddy/data:/data
-      - ${DATA_ROOT:-/DATA}/AppData/mesh/data/caddy/config:/config
+      # Caddy's autosaved config: rebuilt from the Caddyfile and the labels at start.
+      - caddy-config:/config
       # MESH_ACCESS_LOG=on: the access log file (JSON, rolled at 20 MiB, 2 gzipped copies).
       # Its own directory so a log reader never sees /data (ACME keys).
       - ${DATA_ROOT:-/DATA}/AppData/mesh/data/caddy/log:/var/log/caddy
@@ -249,7 +260,9 @@ services:
     # gates do not read the mesh CA and do not depend on the mesh stack's data
     # folder. Dex still does, for the Local Account connector (auth stack).
     volumes:
-      - ${DATA_ROOT:-/DATA}/AppData/mesh/mesh-console/gate-data:/data
+      # Gate state: persisted login sessions. A named volume (doc/volumes.md): losing
+      # it signs the owner out, nothing more.
+      - mesh-console-gate-data:/data
     # Not dex: it is in the auth stack, and depends_on cannot name another
     # project's service. Nothing is lost — the gate discovers Dex on the first
     # login, not at start, and retries then.
@@ -291,6 +304,12 @@ services:
       # Read-only: .env, log/mesh.log, data/certs/cert.pem, template/.revision.json.
       # Every write goes through a host action, never through this mount.
       - ${DATA_ROOT:-/DATA}/AppData/mesh:/mesh:ro
+      # The agent's certificate and usage state moved to named volumes; mounted back
+      # where the console has always read them (cfg.MeshDir/data/...). Their mount
+      # points must exist in the read-only tree above: ensure-stack-up.sh creates
+      # data/certs and data/usage before every `up`.
+      - certs:/mesh/data/certs:ro
+      - usage:/mesh/data/usage:ro
       - /var/run/docker.sock:/var/run/docker.sock
       # The self-check log is written in host local time and the console parses
       # it in time.Local — the host's zone, without a TZ key to keep in .env.
@@ -308,10 +327,15 @@ networks:
     name: pcs
     external: true
 
+# Semi-transient state (doc/volumes.md): kept across restarts and recreates, never
+# backed up, left behind by a migration. Everything here rebuilds itself or costs a
+# sign-in. Persistent and shared state stays under ${DATA_ROOT}/AppData/mesh.
 volumes:
-  caddy_data:
-  caddy_config:
-  smtp-data:
+  certs:                    # agent's certificate + key (re-fetched at every start)
+  usage:                    # usage-report state
+  caddy-config:             # Caddy's autosaved config
+  mesh-console-gate-data:   # Mesh Console gate sessions
+  smtp-data:                # mail delivery stats (Mesh Console's Email page)
 
 # Maison reads this in preference to x-casaos, field by field. Without it the
 # stack renders as a nameless, iconless tile: this project publishes no host port,

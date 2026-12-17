@@ -82,7 +82,8 @@ echo "=== Mesh Router Uninstaller ==="
 echo ""
 echo "This will remove:"
 echo "  - docker stacks 'mesh' (tunnel, agent, caddy, smtp, mesh-console), 'auth'"
-echo "    (dex, authelia, auth-registrar) and 'maison' (dashboard + gate) + their volumes"
+echo "    (dex, authelia, auth-registrar), 'maison' (dashboard + gate) and 'guard' (crowdsec)"
+echo "    + their volumes"
 echo "  - the nightly self-check cron entry + /etc/logrotate.d/mesh-router"
 echo "  - $MESH_ROOT"
 # Named explicitly: this IS deleted, and until now the prompt did not say so —
@@ -129,7 +130,10 @@ fi
 # `down` also removes each project's own networks.
 if command -v docker >/dev/null 2>&1; then
   echo "[..] Stopping stacks (docker compose down)..."
-  for proj_dir in "$APP_DIR" "${DATA_ROOT:-/DATA}/AppData/auth" "${DATA_ROOT:-/DATA}/AppData/maison"; do
+  # guard included: since 2026-12 its state is in named volumes, which only `down -v`
+  # removes (doc/volumes.md).
+  for proj_dir in "$APP_DIR" "${DATA_ROOT:-/DATA}/AppData/auth" "${DATA_ROOT:-/DATA}/AppData/maison" \
+                  "${DATA_ROOT:-/DATA}/AppData/guard"; do
       if [[ -f "$proj_dir/docker-compose.yml" ]]; then
           docker compose --project-directory "$proj_dir" \
               -f "$proj_dir/docker-compose.yml" down --remove-orphans -v >/dev/null 2>&1 || true
@@ -141,7 +145,8 @@ if command -v docker >/dev/null 2>&1; then
   # which is precisely how orphaned maison containers come to exist.
   docker rm -f mesh-router-tunnel mesh-router-agent mesh-router-caddy smtp \
       mesh-console mesh-console-app dex authelia auth-registrar \
-      casaos casaos-oidc-bridge maison maison-app >/dev/null 2>&1 || true
+      casaos casaos-oidc-bridge maison maison-app \
+      crowdsec mesh-router-guard guard-sync >/dev/null 2>&1 || true
 
   # Remove the networks only if nothing else is attached (fails harmlessly
   # otherwise). Must come AFTER the sweep above: while any container is still on
@@ -188,10 +193,13 @@ rm -rf "${DATA_ROOT:-/DATA}/AppData/maison"
 # move Authelia's user store (authelia/) and Dex's state (dex/) too. A box that
 # never ran the move still has those two under $MESH_ROOT, removed above.
 rm -rf "${DATA_ROOT:-/DATA}/AppData/auth"
+# The guard stack's folder: rendered CrowdSec config and .stack.env (its state was in
+# volumes, removed by `down -v` above).
+rm -rf "${DATA_ROOT:-/DATA}/AppData/guard"
 # Name all three. This used to print "$APP_DIR and $MESH_ROOT" — the same value
 # twice once phase 3 collapsed them — and never mentioned the maison directory it
 # had just deleted.
-echo "[OK] Removed $MESH_ROOT, ${DATA_ROOT:-/DATA}/AppData/maison and ${DATA_ROOT:-/DATA}/AppData/auth"
+echo "[OK] Removed $MESH_ROOT, ${DATA_ROOT:-/DATA}/AppData/maison, ${DATA_ROOT:-/DATA}/AppData/auth and ${DATA_ROOT:-/DATA}/AppData/guard"
 
 echo ""
 echo "=== Uninstall complete ==="

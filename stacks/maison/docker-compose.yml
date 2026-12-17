@@ -137,7 +137,10 @@ services:
       # Gate state under /data: persisted login sessions (sessions.json, AppShield
       # >= 2.0.6) and the MCP OAuth provider state. Without this mount a container
       # recreate logs everyone out regardless of SESSION_DURATION_HOURS.
-      - ${DATA_ROOT:-/DATA}/AppData/maison/gate-data:/data
+      # A named volume (doc/volumes.md): semi-transient, its loss costs a sign-in and
+      # an MCP client's re-authorisation. Until 2026-12 it was maison/gate-data,
+      # copied across by migrations/2026-12-17-01-semi-transient-volumes.sh.
+      - gate-data:/data
     depends_on:
       - maison-app
     networks:
@@ -350,6 +353,10 @@ networks:
   oidc-registration:
     name: oidc-registration
     external: true
+
+# Semi-transient state (doc/volumes.md).
+volumes:
+  gate-data:   # the gate's sessions and MCP OAuth state
 
 # The dashboard tiles itself. Maison reads this in preference to x-casaos, field by
 # field. It declares NO `webui-host`: the tile is the dashboard you are already

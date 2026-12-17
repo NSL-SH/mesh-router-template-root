@@ -167,6 +167,79 @@ routing_force_export() {
     fi
 }
 
+# --- Named volumes: semi-transient state (doc/volumes.md) --------------------------
+#
+# State a stack wants across a restart but can lose (sessions, caches, certificates
+# the agent re-fetches, CrowdSec's database) lives in a named volume, not under
+# AppData: AppData is what backups and migrations carry. Compose names a project's
+# volume <project>_<key>; migrate.sh leaves platform projects' volumes behind on
+# purpose.
+
+# Host path of a named volume, empty when it does not exist. For host-side readers
+# (tools/guard.sh) — this template's scripts run as root on the host.
+volume_path() {
+    docker volume inspect -f '{{.Mountpoint}}' "$1_$2" 2>/dev/null || true
+}
+
+# Carry a bind-mounted directory into the named volume that replaces it:
+#   adopt_dir_into_volume <project> <key> <src-dir> [container-to-stop...]
+#
+# For the migration that ships the compose change, so the first `up` on the new
+# file finds the state it had. A no-op when the volume exists already (adopted, or
+# created by compose on a fresh box) or when the source holds nothing (fresh box).
+# The source is left in place, unread: a later release removes it.
+#
+# The volume is created with compose's labels, as migrate.sh's r_create_volume does,
+# so compose adopts it without a warning. The copy runs on the host into the
+# volume's Mountpoint (no image needed); the volume's root takes the source
+# directory's owner and mode, since a process that is not root (AppShield's 65534)
+# must be able to create files in it.
+#
+# Containers named after the source are stopped for the copy (a live SQLite file
+# copied mid-write is a corrupt one) and started again after it, whatever the
+# outcome: the deploy later in the same self-check recreates them on the new file.
+# On a failed copy the volume is removed again, so the next run retries from scratch.
+adopt_dir_into_volume() {
+    local project="$1" key="$2" src="$3"
+    shift 3
+    local vol="${project}_${key}" dst c rc=0
+    local -a stopped=()
+
+    docker volume inspect "$vol" >/dev/null 2>&1 && return 0
+    [ -d "$src" ] && [ -n "$(ls -A "$src" 2>/dev/null)" ] || return 0
+
+    docker volume create --label "com.docker.compose.project=$project" \
+        --label "com.docker.compose.volume=$key" "$vol" >/dev/null || return 1
+    dst="$(docker volume inspect -f '{{.Mountpoint}}' "$vol" 2>/dev/null)"
+    if [ -z "$dst" ] || [ ! -d "$dst" ]; then
+        log_error "adopt_dir_into_volume: $vol has no host path to copy into"
+        docker volume rm "$vol" >/dev/null 2>&1 || true
+        return 1
+    fi
+
+    for c in "$@"; do
+        if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = "true" ]; then
+            docker stop -t 30 "$c" >/dev/null && stopped+=("$c")
+        fi
+    done
+
+    cp -a "$src/." "$dst/" \
+        && chown "$(stat -c '%u:%g' "$src")" "$dst" \
+        && chmod "$(stat -c '%a' "$src")" "$dst" \
+        || rc=1
+
+    for c in "${stopped[@]}"; do
+        docker start "$c" >/dev/null 2>&1 || log_warn "adopt_dir_into_volume: could not restart $c"
+    done
+
+    if [ "$rc" -ne 0 ]; then
+        log_error "adopt_dir_into_volume: could not copy $src into $vol"
+        docker volume rm "$vol" >/dev/null 2>&1 || true
+        return 1
+    fi
+    echo "Copied $src into volume $vol"
+}
+
 # --- Per-stack state: <stack>/.stack.env ----------------------------------------
 #
 # The mesh .env is the box's configuration: identity, owner knobs, values shared by

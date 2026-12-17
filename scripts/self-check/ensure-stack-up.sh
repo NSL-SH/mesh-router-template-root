@@ -80,6 +80,13 @@ if grep -q 'CA_CERT_PATH' "$APP_DIR/docker-compose.yml"; then
     fi
 fi
 
+# Mount points for mesh-console-app. It mounts the mesh root read-only at /mesh and
+# the `certs` and `usage` volumes inside it, at /mesh/data/{certs,usage}; Docker
+# cannot create a mount point inside a read-only mount, so the directories must
+# already exist on the host. Empty on a box installed after the move to named
+# volumes; on an older one they keep the pre-move copy, which nothing reads.
+mkdir -p "$MESH_ROOT/data/certs" "$MESH_ROOT/data/usage"
+
 FAILED=0
 
 # Mesh Console (mesh-console / mesh-console-app): the gate signs an identity

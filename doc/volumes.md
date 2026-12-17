@@ -55,32 +55,36 @@ In short: **a bind mount under `AppData` means "this matters"**, and **a named v
   A stack holding persistent data must not skip, or must back that data up another way. A
   stack that skips must hold no persistent data.
 
-## Current state (2026-12-17)
+## Where each stack stands
 
-The stacks predate this policy and mostly use bind mounts, including for semi-transient
-data. Kept here so the gaps are visible. Fix them when the stack is next touched, with a
-migration that moves the data across.
+Aligned on 2026-12-17 (`scripts/migrations/2026-12-17-01-semi-transient-volumes.sh` copies
+the old directories into the new volumes; the old directories stay behind, unread, until a
+later release removes them).
 
-| Stack | Path / volume | Kind | Mount today | Matches policy |
+| Stack | Path / volume | Kind | Mount | Backed up |
 |---|---|---|---|---|
-| mesh | `mesh_smtp-data` | semi-transient (mail delivery stats) | named volume | yes |
-| mesh | `caddy_data`, `caddy_config` | none, declared but unused | named volume | **no**: remove the declarations |
-| mesh | `Caddyfile` | rendered config | bind `:ro` | yes |
-| mesh | `data/certs` | semi-transient (re-fetched at agent start); agent ↔ Caddy | bind | **no**: named volume |
-| mesh | `data/ca` | semi-transient; shared with the auth stack (dex) | bind | yes (shared) |
-| mesh | `data/caddy/{data,config}` | semi-transient (ACME state, rebuilt on loss) | bind | **no**: named volume |
-| mesh | `data/caddy/log` | semi-transient; shared with the guard stack (crowdsec) | bind | yes (shared) |
-| mesh | `data/usage` | semi-transient (usage report state) | bind | **no**: named volume |
-| mesh | `mesh-console/gate-data` | semi-transient (sessions) | bind | **no**: named volume |
-| auth | `dex` | semi-transient ("CACHE, not precious data") + rendered config and frontend | bind | partly: the config/frontend part is rendered config, `dex.db` is not |
-| auth | `authelia` | **persistent** (local account, 2FA, secrets) | bind | mount yes, **but not backed up**: the auth stack has `backup: skip` |
-| auth | `auth-console/gate-data` | semi-transient (sessions) | bind | **no**: named volume |
-| guard | `crowdsec/nsl` | rendered config | bind `:ro` | yes |
-| guard | `crowdsec/{etc,data}` | semi-transient (hub, credentials, decision database) | bind | **no**: named volume |
-| guard | `state`, `state/sync` | semi-transient (last gateway list, pinned list key) | bind | **no**: named volume |
-| maison | `gate-data` | semi-transient (sessions, MCP OAuth state) | bind | **no**: named volume |
-| maison | `${DATA_ROOT}` → `/DATA` | host interface (Maison manages all app data) | bind | yes |
+| mesh | `Caddyfile` | rendered config | bind `:ro` | no (stack skips) |
+| mesh | `mesh_certs` | semi-transient (agent cert + key, re-fetched at start) | named volume, read by Caddy and Mesh Console | no |
+| mesh | `mesh_usage` | semi-transient (usage-report state) | named volume, read by Mesh Console | no |
+| mesh | `mesh_caddy-config` | semi-transient (Caddy's autosave) | named volume | no |
+| mesh | `mesh_mesh-console-gate-data` | semi-transient (sessions) | named volume | no |
+| mesh | `mesh_smtp-data` | semi-transient (mail delivery stats) | named volume | no |
+| mesh | `data/ca` | semi-transient, **shared**: the auth stack reads it | bind | no |
+| mesh | `data/caddy/data` | semi-transient (ACME state), **shared**: Maison copies certificates from it (`cert-store`) | bind | no |
+| mesh | `data/caddy/log` | semi-transient, **shared**: CrowdSec reads it | bind | no |
+| auth | `authelia/` | **persistent**: the local account, 2FA devices, secrets | bind | **yes** |
+| auth | `dex/dex.db` | **persistent**: the OIDC clients apps registered (a lost one is not re-registered until its caller's record changes) | bind | **yes** |
+| auth | `dex/config.yaml`, `connectors.d/`, `frontend/` | rendered config | bind | yes (small; keeps a restore startable) |
+| auth | `.stack.env` | **persistent**: the stack's minted secrets | file in the folder | **yes** |
+| auth | `auth_auth-console-gate-data` | semi-transient (sessions) | named volume | no |
+| maison | `maison_gate-data` | semi-transient (sessions, MCP OAuth state) | named volume | no |
+| maison | `${DATA_ROOT}` → `/DATA` | host interface (Maison manages all app data) | bind | n/a |
+| guard | `crowdsec/nsl` | rendered config | bind `:ro` | no (stack skips) |
+| guard | `guard_crowdsec-etc`, `guard_crowdsec-data` | semi-transient (hub, credentials, decision database) | named volumes | no |
+| guard | `guard_guard-state`, `guard_guard-sync` | semi-transient (last gateway list, pinned list key) | named volumes | no |
 
-Every stack in this template declares `backup: skip` (mesh because stopping it takes the box
-offline). The only persistent data among them is Authelia's, and **it has no backup today**.
-That is the gap that matters most.
+The auth stack is the one platform stack backed up: Maison stops it for the consistent
+pass of the nightly run, so sign-in pauses for those seconds. The mesh, maison and guard
+stacks skip backups and hold no persistent data. Losing the shared bind mounts above costs
+what a lost named volume would (a re-issued certificate, a fresh log); they are bind mounts
+only because another stack reads them.

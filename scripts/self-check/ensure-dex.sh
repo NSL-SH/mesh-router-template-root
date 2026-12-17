@@ -21,7 +21,9 @@
 #   dex/dex.db               Dex sqlite store (clients, codes, refresh tokens, keys)
 #   dex/frontend/            rendered login theme (tools/provision-dex-frontend.sh)
 #
-# RECOVERY / BACKUP: none of this needs backing up — it is all CACHE.
+# RECOVERY / BACKUP: everything but dex.db is rebuilt by the self-check. dex.db is
+# backed up with the rest of the auth stack's folder (doc/volumes.md) for the reason
+# below — the clients it holds do not all come back by themselves.
 #   - The auth-registrar (mesh-auth) is STATELESS: the caller keeps each client's
 #     secret, and its registration access token is derived from REGISTRATION_TOKEN.
 #   - dex.db is rebuilt automatically on loss, and users simply log in again (Dex

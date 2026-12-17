@@ -233,16 +233,23 @@ ${DATA_ROOT}/AppData/auth/
 │   ├── db.sqlite                     sessions, regulation, schema version
 │   ├── secrets/                      session, storage, reset, oidc-hmac, dex-client-hash
 │   └── oidc/private.pem              JWKS signing key
-├── dex/                              CACHE — safe to delete, except connectors.d/
+├── dex/
 │   ├── config.yaml  connector-count  rendered every run
-│   ├── dex.db                        clients, codes, refresh tokens, keys
+│   ├── dex.db                        STATE — the OIDC clients apps registered, codes, refresh tokens, keys
 │   ├── connectors.d/                 drop-ins: rebuilt only by the scripts that own them
 │   └── frontend/                     rendered login theme (bind-mounted :ro)
-└── auth-console/gate-data/           the console gate's sessions (uid 65534)
+└── .stack.env                        STATE — the stack's minted secrets
+
+docker volume auth_auth-console-gate-data   the console gate's sessions (uid 65534)
 ```
 
+**This folder is backed up** by Maison (`backup` in the compose file; `doc/volumes.md`).
+The nightly run stops the stack for a few seconds. The gate's sessions are in a named
+volume, outside the backup.
+
 Losing `authelia/` puts the box back to **unclaimed**. It is recoverable over SSH,
-but the account is gone. Deleting `dex/` costs one re-login on each app.
+but the account is gone. Losing `dex.db` costs a re-login on each app, and the SSO of
+any app whose client was registered there until its caller re-registers (ensure-dex.sh).
 
 ## What it needs from the other stacks
 

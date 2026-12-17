@@ -144,14 +144,15 @@ AppShield 3.0 removed `AUTH_HASH`.
 ${DATA_ROOT}/AppData/maison/
 ├── docker-compose.yml  .env  .icon.png  README.md   regenerated every self-check — don't edit
 ├── .env.app                           regenerated every self-check (0600)
-├── settings.json, store cache, …      Maison's own STATE (STATE_DIR defaults to this folder)
-└── gate-data/                         the gate's sessions.json and OAuth state
+└── settings.json, store cache, …      Maison's own STATE (STATE_DIR defaults to this folder)
+
+docker volume maison_gate-data         the gate's sessions.json and OAuth state
 ```
 
 deploy-stack.sh only writes the compose file, `.env`, the icon and this README, so it
-never touches Maison's state. Without the `gate-data` mount, recreating the container
-would log everyone out. The gate runs as root (`0:0`) because Docker creates that
-directory root-owned, and a non-root gate fails to persist sessions without saying so.
+never touches Maison's state. Without the `gate-data` volume, recreating the container
+would log everyone out. It is semi-transient (`doc/volumes.md`): not backed up, and a
+migration leaves it behind, which costs a sign-in. The gate runs as root (`0:0`).
 
 ## What it needs from the other stacks
 
@@ -180,7 +181,7 @@ docker logs maison-app    # dashboard, store fetches, app operations
 | Store grid empty | `APPSTORE_URL` points at a deleted branch, or a persisted source list overrides it |
 | Store grid iconless | Maison image older than the store's compose-relative assets |
 | Apps start on no network / wrong domain | `.env.app` missing or stale. Re-run `ensure-maison-stack.sh` |
-| Everyone logged out after a recreate | `gate-data` missing or not writable by the gate |
+| Everyone logged out after a recreate | the `maison_gate-data` volume was removed (`down -v`, a prune) |
 | Tips show a literal `https://maison-${DOMAIN}/` | `DOMAIN` missing from the stack's `.env` |
 
 **Never add `ports:`** to either service. Maison with the Docker socket and no
