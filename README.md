@@ -128,8 +128,7 @@ Point it anywhere with `install.sh --update-url <tarball>` (forks, tags, mirrors
 Re-running `install.sh` reads `UPDATE_URL` back too, so **omit `--channel` on a re-run**
 unless you actually want to switch channels — passing it is what moves a box between
 branches. The resolution order is `--update-url` → `--channel` (only when passed) →
-`UPDATE_URL`/`MESH_TEMPLATE_URL` in the environment → `UPDATE_URL`/`MESH_TEMPLATE_URL` in
-`.env` → the default channel. Environment variables outrank `.env` so that
+`UPDATE_URL` in the environment → `UPDATE_URL` in `.env` → the default channel. Environment variables outrank `.env` so that
 `UPDATE_URL=file:///... sudo -E bash install.sh` still works for testing a local template
 tree on a real box.
 
@@ -139,9 +138,8 @@ tree on a real box.
 difference remains: this template ships `.tar.gz`, `template-root` ships `.zip`. A `.zip`
 URL is rejected with an explicit message rather than failing inside `tar`.
 
-`MESH_UPDATE_CHANNEL` and `MESH_TEMPLATE_URL` are the pre-rename keys. They are still read
-as fallbacks for one release, and `scripts/migrations/2026-08-02-02-rename-update-url.sh`
-converts them in place.
+`MESH_UPDATE_CHANNEL` and `MESH_TEMPLATE_URL` are the pre-rename keys. Nothing reads them
+any more: `ensure-env-valid.sh` folds a leftover into `UPDATE_URL` and deletes it.
 
 Promote dev → users by merging `main` into `stable`.
 
@@ -366,7 +364,8 @@ Markers live in `${DATA_ROOT}/AppData/mesh/migration-markers/`. See
 | `MESH_OS_UPDATES` | `on` | Debian hosts only. `on`: the self-check sets up `unattended-upgrades` to follow Debian stable (point releases, `-updates`, `-security`) and Docker CE `stable` within the majors held in `scripts/library/docker.sh` (apt pin `/etc/apt/preferences.d/mesh-docker`), and installs them **in the nightly run only** (Docker upgrades restart every app). Debian's own ~06:00 upgrade timer is turned off. Never reboots: a pending kernel shows in the log. The nightly run also records what is left to do in `data/os-updates/status.json` (a new Docker major beyond the pin, a patch not installed two nights running, a new Debian stable), served without a login at `https://maison-<box>/status/os` for an uptime monitor: one word and a timestamp, no versions. An Ubuntu host records the Docker-major check alone, from the apt index its own timer refreshes. `off`: removes those two files and leaves updates to you. Ubuntu hosts are left to their own setup |
 | `MESH_UPDATES_MANAGED_BY` | _(unset)_ | Name of an operator that drives this box's updates (e.g. `Yundera`). When set, the box cannot change its own source: `tools/set-update-channel.sh` exits `77`, a no-argument `install.sh` refuses, and Mesh Console's Update page is read-only ("managed by …"). The operator pins `UPDATE_URL` (typically a commit tarball, `…/archive/<sha>.tar.gz`) and runs the self-check itself, usually with `SELF_CHECK_CRON=disabled`. Running the self-check by hand stays available — it only syncs to the pinned source and repairs |
 | `EMAIL_SYNC` | `true` | Set `false` when `EMAIL` is provisioned by an operator rather than looked up from the mesh backend: `ensure-email-synced.sh` then leaves it alone |
-| `MESH_UPDATE_CHANNEL` / `MESH_TEMPLATE_URL` | _(unset)_ | **Deprecated** pre-rename keys, still read as fallbacks for one release. Migrated to `UPDATE_URL` automatically |
+| `DATA_ROOT` | `/DATA` | Root of `AppData/`. Left out of `.env` unless it differs (the Windows installer writes `/c/DATA`); a `/DATA` line is removed by `ensure-env-valid.sh` |
+| `PUID` / `PGID` | `1000` | Owner of the `.env` and of Maison's app folders. Left out of `.env` unless it differs (Windows: `0`) |
 | `DEFAULT_SERVICE_HOST` | `maison` | Container answering on the root domain and the custom-domain catch-all. Must be on the `pcs` network — see [the mesh stack README](stacks/mesh/README.md) |
 | `DEFAULT_SERVICE_PORT` | `80` | Port that container listens on |
 | `PUBLIC_IP_MODE` | `egress` | How `ensure-public-ip.sh` finds this box's address. `egress`: ask the outside world which address the box connects from — right behind NAT (a home server with forwarded ports). `interface`: take the globally-routable address on a local interface and nothing else — right for a cloud VM, where the egress address can be an upstream NAT gateway that is not this machine; an address the backend cannot ping is dropped, and IPv6 is used when the box has no public IPv4 of its own |
@@ -376,8 +375,6 @@ Markers live in `${DATA_ROOT}/AppData/mesh/migration-markers/`. See
 | `MESH_ACCESS_LOG` | _(follows `MESH_GUARD`)_ | `on`: mesh-router-caddy also writes its access log to `data/caddy/log/access.log` (JSON, rolled at 20 MiB with 2 gzipped copies), for an intrusion detector such as CrowdSec. It keeps the request line, status, client IP and host, and drops every header. `off`: no file. Independent of `MESH_USAGE_REPORT`. A hand edit applies at the next self-check |
 | `MESH_GUARD` | `off` | `on`: deploys the guard stack ([stacks/guard](stacks/guard/README.md)) in `${DATA_ROOT}/AppData/guard`: CrowdSec reads sshd's journal and Caddy's access log, and `mesh-router-guard` drops banned sources at the packet level, on every port of the direct path. Gateways, tunnel and backend are never dropped. `off`: the stack is brought down and every ban lifted; its folder is kept. A hand edit applies at the next self-check |
 | `MESH_GUARD_EXEMPT` | _(unset)_ | Extra addresses or CIDRs the guard never drops (space- or comma-separated), beside the private ranges, the box and the backend's gateways |
-| `MESH_GUARD_SSO_ALLOW_DAYS` | `90` | Days a source that completed an SSO login on the box, or made a signed-in request to Maison there, stays allowlisted there (never banned by this box, and its bans lifted). An IPv6 source counts as its /64 |
-| `MESH_GUARD_LAPI_PORT` | `8089` | Loopback port of CrowdSec's local API (`127.0.0.1` only), where `mesh-router-guard` reads the decisions |
 | `MESH_GUARD_REPORT` | `on` | `on`: `guard-sync` sends the backend in `PROVIDER_STR` what this box's own CrowdSec banned (**address, scenario, time** only), toward the fleet ban list: an address reported by boxes of 3 different owners within 24 h is banned on every box. `off`: nothing is sent; the box still imports the list. Never sent: allowlisted sources (SSO logins, the owner's list), imported and manual bans. A hand edit applies at the next self-check |
 | `MESH_GUARD_IMPORT` | `on` | `on`: `guard-sync` imports the fleet list (fleet bans plus the public lists Spamhaus DROP, DShield and blocklist.de, ~25 k entries) into CrowdSec every hour, leaving out what this box allowlists. `off`: local detection only (imported bans expire within 2 days). A hand edit applies at the next self-check |
 | `BRAND_NAME` | _(unset)_ | Product name shown as the TOTP issuer and on the password-reset mail. Unset, the box names itself by its domain |

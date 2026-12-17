@@ -709,9 +709,8 @@ fi
 
 # Resolve the template tarball source.
 #
-#   --update-url > --channel (only when actually passed) > UPDATE_URL /
-#   MESH_TEMPLATE_URL from the ENVIRONMENT > UPDATE_URL / MESH_TEMPLATE_URL from
-#   the box's .env > the default channel
+#   --update-url > --channel (only when actually passed) > UPDATE_URL from the
+#   ENVIRONMENT > UPDATE_URL from the box's .env > the default channel
 #
 # The .env rung is what keeps an argument-less update on the source this box was
 # installed from. Without it a re-run fell through to the ${CHANNEL} default and
@@ -739,9 +738,7 @@ fi
 TARBALL_URL="$UPDATE_URL_ARG"
 [[ -z "$TARBALL_URL" && -n "$CHANNEL_ARG" ]] && TARBALL_URL="$MESH_REPO_URL/archive/refs/heads/${CHANNEL_ARG}.tar.gz"
 [[ -z "$TARBALL_URL" ]] && TARBALL_URL="${UPDATE_URL:-}"
-[[ -z "$TARBALL_URL" ]] && TARBALL_URL="${MESH_TEMPLATE_URL:-}"
 [[ -z "$TARBALL_URL" ]] && TARBALL_URL="$(env_get UPDATE_URL)"
-[[ -z "$TARBALL_URL" ]] && TARBALL_URL="$(env_get MESH_TEMPLATE_URL)"
 [[ -z "$TARBALL_URL" ]] && TARBALL_URL="$MESH_REPO_URL/archive/refs/heads/${CHANNEL}.tar.gz"
 
 if [[ "$TARBALL_URL" == *.zip ]]; then
@@ -1210,7 +1207,9 @@ fi
 
 # ---------------------------------------------------------------------------
 # Linux: write a MINIMAL .env (only what self-check can't derive) and hand off.
-# ensure-env-valid backfills service host/port, PUID/PGID, and EMAIL; ensure-public-ip detects PUBLIC_IP; ensure-template-sync owns compose.
+# ensure-env-valid backfills service host/port and EMAIL (DATA_ROOT, PUID and PGID
+# stay absent: every reader defaults them); ensure-public-ip detects PUBLIC_IP;
+# ensure-template-sync owns compose.
 # ---------------------------------------------------------------------------
 # Adopt a pre-move .env from the CasaOS-era path BEFORE writing anything.
 #
@@ -1240,17 +1239,15 @@ fi
 echo "[..] Writing .env (preserving existing keys on re-run)..."
 env_set PROVIDER_STR "$PROVIDER_STR"
 env_set DOMAIN "$DOMAIN"
-env_set DATA_ROOT "$DATA_ROOT"
+# DATA_ROOT is written only when it is not the default: every reader says
+# ${DATA_ROOT:-/DATA}, and ensure-env-valid drops a /DATA line anyway.
+if [[ "${DATA_ROOT%/}" != "/DATA" ]]; then
+  env_set DATA_ROOT "$DATA_ROOT"
+fi
 env_set MESH_AUTO_UPDATE "$MESH_AUTO_UPDATE"
 env_set UPDATE_URL "$TARBALL_URL"
-# Mirror into the DEPRECATED key, same reasoning as the -02- migration: pre-rename
-# code reads MESH_TEMPLATE_URL and cannot see UPDATE_URL, so a box rolled back to
-# an older tree would otherwise lose its source and silently fall back to stable.
-# Both carry the same URL for one release; MESH_TEMPLATE_URL goes with the other
-# transition shims. MESH_UPDATE_CHANNEL is dropped now — old code prefers
-# MESH_TEMPLATE_URL over it, so it can no longer have any effect.
-env_set MESH_TEMPLATE_URL "$TARBALL_URL"
-sed -i -E '/^MESH_UPDATE_CHANNEL=/d' "$ENV_FILE"
+# The deprecated update-source keys (renamed 2026-08-02) are read by nothing now.
+sed -i -E '/^(MESH_UPDATE_CHANNEL|MESH_TEMPLATE_URL)=/d' "$ENV_FILE"
 [[ -n "$EMAIL_ARG" ]] && env_set EMAIL "$EMAIL_ARG"
 [[ -n "$PUBLIC_IP" ]] && env_set PUBLIC_IP "$PUBLIC_IP"
 [[ -n "$USAGE_REPORT_CHOICE" ]] && env_set MESH_USAGE_REPORT "$USAGE_REPORT_CHOICE"

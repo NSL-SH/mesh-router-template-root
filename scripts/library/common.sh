@@ -61,23 +61,6 @@ load_env_file() {
 
 load_env_file "$ENV_FILE"
 
-# TRANSITION SHIM — remove together with the ${OLD} fallbacks in docker-compose.yml.
-#
-# In-memory only: no file is written, so ensure-env-valid.sh's heal_renamed_key and
-# the rename migration (both of which read the FILE) still see the real state and
-# still do the rename.
-#
-# Needed for exactly one cycle. A box updating from a pre-rename template installs
-# the new scripts and runs them in the SAME pass, while .env still holds the old
-# names — the migration cannot have run yet. Without this, every script reading
-# PROVIDER_STR fails in that window; ensure-route-registered.sh logged a bare
-# "ERROR: PROVIDER_STR not set" on a box whose provider was perfectly fine, which
-# is exactly the kind of message that sends someone debugging the wrong thing
-# during a fleet rollout.
-: "${PROVIDER_STR:=${PROVIDER:-}}"
-: "${SELF_CHECK_CRON:=${MESH_SELF_CHECK_CRON:-}}"
-export PROVIDER_STR SELF_CHECK_CRON
-
 MESH_ROOT="${DATA_ROOT:-/DATA}/AppData/mesh"
 SCRIPTS_DIR="$MESH_ROOT/scripts"
 TEMPLATE_DIR="$MESH_ROOT/template"
@@ -528,16 +511,10 @@ mesh_channel_url() {
 # /api/admin/update-channel reads and writes via env-file-manager. Aligning on it
 # is what lets that panel drive this template unmodified (alignment doc, phase 4).
 #
-# Precedence (highest first):
-#   1. UPDATE_URL          — canonical, full URL.
-#   2. MESH_TEMPLATE_URL   — DEPRECATED alias, same meaning. Migrated by
-#                            scripts/migrations/2026-08-02-02-rename-update-url.sh.
-#   3. MESH_UPDATE_CHANNEL — DEPRECATED branch name; expanded to a branch URL.
-#   4. default: the stable branch.
-#
-# The two deprecated keys are read for one release so a box that has not yet run
-# the migration keeps updating from the source it was installed with. Drop them
-# together with the other transition shims.
+# UPDATE_URL when set, else the stable branch. The deprecated MESH_TEMPLATE_URL
+# and MESH_UPDATE_CHANNEL (renamed 2026-08-02) are no longer read here:
+# ensure-env-valid.sh, which runs before the sync, folds a leftover into
+# UPDATE_URL and deletes it.
 #
 # install.sh carries an inline copy of this resolution because it bootstraps
 # before this library exists on disk — keep the two in sync.
@@ -546,13 +523,7 @@ mesh_template_url() {
         printf '%s\n' "$UPDATE_URL"
         return 0
     fi
-    if [ -n "${MESH_TEMPLATE_URL:-}" ]; then
-        printf '%s\n' "$MESH_TEMPLATE_URL"
-        return 0
-    fi
-    local channel="${MESH_UPDATE_CHANNEL:-$MESH_DEFAULT_CHANNEL}"
-    [ -n "$channel" ] || channel="$MESH_DEFAULT_CHANNEL"
-    mesh_channel_url "$channel"
+    mesh_channel_url "$MESH_DEFAULT_CHANNEL"
 }
 
 # Never start Authelia on an image older than its database.

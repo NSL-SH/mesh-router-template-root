@@ -73,7 +73,6 @@ for key in GUARD_BOUNCER_KEY GUARD_SYNC_PASSWORD; do
 done
 
 PROVIDER_VALUE="$(get_env_value PROVIDER_STR)"
-[ -n "$PROVIDER_VALUE" ] || PROVIDER_VALUE="$(get_env_value PROVIDER)"
 BACKEND_URL="${PROVIDER_VALUE%%,*}"
 if [ -z "$BACKEND_URL" ]; then
     # Not fatal: the guard then enforces nothing until it has a gateway list, which is

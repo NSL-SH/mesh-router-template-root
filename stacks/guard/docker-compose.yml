@@ -54,9 +54,8 @@ services:
       # there recreates the container: CrowdSec reads its config at start only.
       GUARD_CONFIG_HASH: ${GUARD_CONFIG_HASH:-}
       # Dex's issuer host: a 303 on its /callback is a completed SSO login, and its
-      # source is allowlisted on this box for SSO_ALLOW_DAYS.
+      # source is allowlisted on this box for 90 days (sso-allowlist.sh).
       SSO_HOST: auth.${DOMAIN}
-      SSO_ALLOW_DAYS: ${MESH_GUARD_SSO_ALLOW_DAYS:-90}
       # Maison's dashboard hosts (ensure-guard-stack.sh): a request there whose response
       # Maison marked X-Maison-Auth is a signed-in user, allowlisted the same way.
       MAISON_HOSTS: ${GUARD_MAISON_HOSTS:-}
@@ -64,7 +63,7 @@ services:
       SYNC_PASSWORD: ${GUARD_SYNC_PASSWORD}
     # The local API, for mesh-router-guard in the host netns. Loopback only.
     ports:
-      - "127.0.0.1:${MESH_GUARD_LAPI_PORT:-8089}:8080"
+      - "127.0.0.1:8089:8080"
     volumes:
       # Ours, read-only: acquisition, ban profiles (escalation), and the overlay that
       # points CrowdSec at them. The overlay is a single-file mount: ensure-guard-stack.sh
@@ -105,7 +104,7 @@ services:
       PUBLIC_IP: ${PUBLIC_IPV4:-}
       PUBLIC_IPV6: ${PUBLIC_IPV6:-}
       GUARD_EXEMPT: ${MESH_GUARD_EXEMPT:-}
-      LAPI_URL: http://127.0.0.1:${MESH_GUARD_LAPI_PORT:-8089}/
+      LAPI_URL: http://127.0.0.1:8089/
       BOUNCER_KEY: ${GUARD_BOUNCER_KEY}
     volumes:
       # The backend's last gateway list: enforcement survives a backend outage at boot.

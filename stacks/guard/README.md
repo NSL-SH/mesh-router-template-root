@@ -7,7 +7,7 @@ every ban.
 
 | Container | Role | Privileges |
 |---|---|---|
-| `crowdsec` | Detection and local decisions (CrowdSec agent + local API). Reads sshd's journal and mesh-router-caddy's access log file, read-only. No CrowdSec Central API | None; its local API is published on `127.0.0.1:${MESH_GUARD_LAPI_PORT:-8089}` only |
+| `crowdsec` | Detection and local decisions (CrowdSec agent + local API). Reads sshd's journal and mesh-router-caddy's access log file, read-only. No CrowdSec Central API | None; its local API is published on `127.0.0.1:8089` only |
 | `mesh-router-guard` | Enforcement: the CrowdSec firewall bouncer, owning the nft table `inet nsl-guard` ([mesh-router-guard](https://github.com/NSL-SH/mesh-router-guard)) | Host netns, `NET_ADMIN` only |
 | `guard-sync` | The fleet link (same image, `guard-sync` binary): reports this box's bans to the backend and imports the fleet list into CrowdSec | None. The only container holding the box credential (`PROVIDER_STR`); it reads no traffic |
 
@@ -70,7 +70,7 @@ brute-force scenarios' job. Its bans stay on the box as well.
 ## Who is never banned
 
 Besides the exempt sources above, the CrowdSec allowlist `nsl-sso`: every source that completed
-an SSO login on this box, for `MESH_GUARD_SSO_ALLOW_DAYS` (90) after its last login, an IPv6 one
+an SSO login on this box, for 90 days after its last login, an IPv6 one
 as its /64. `crowdsec/sso-allowlist.sh`, run beside CrowdSec, reads it from the access log: a
 `GET /callback` answered 303 on `auth-${DOMAIN}`, which Dex returns only for a finalized login
 (Authelia or Yundera Login alike). Adding a source deletes its bans, so an owner banned on the

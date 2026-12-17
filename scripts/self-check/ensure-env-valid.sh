@@ -39,6 +39,18 @@ heal_renamed_key() {
 
 heal_renamed_key PROVIDER             PROVIDER_STR
 heal_renamed_key MESH_SELF_CHECK_CRON SELF_CHECK_CRON
+heal_renamed_key MESH_TEMPLATE_URL    UPDATE_URL
+
+# An old name left beside its new one (the rename mirrored it for a release) is read
+# by nothing any more: the compose file and mesh_template_url() know only the new
+# name. Drop it so the .env says each thing once.
+for old in PROVIDER MESH_SELF_CHECK_CRON MESH_TEMPLATE_URL; do
+    if bash "$ENV_MGR" exists "$old" "$ENV_FILE" 2>/dev/null; then
+        bash "$ENV_MGR" delete "$old" "$ENV_FILE"
+        echo "Dropped deprecated $old"
+        FIXED=1
+    fi
+done
 
 if [ -z "${PROVIDER_STR:-}" ]; then
     echo "ERROR: PROVIDER_STR is not set in $ENV_FILE"
@@ -58,12 +70,28 @@ ensure_default() {
     fi
 }
 
-ensure_default "DATA_ROOT" "/DATA"
 ensure_default "DEFAULT_SERVICE_HOST" "maison"
 ensure_default "DEFAULT_SERVICE_PORT" "80"
-ensure_default "PUID" "1000"
-ensure_default "PGID" "1000"
 ensure_default "EMAIL" "admin@${DOMAIN}"
+
+# Keys that only ever hold their default on Linux. The compose files, the
+# Caddyfile and every script read them as ${KEY:-default}, so the line adds
+# nothing; it only makes the .env look like a setting someone chose. Only the
+# Windows installer writes other values (DATA_ROOT=/c/DATA, PUID/PGID=0), and
+# those are kept. A value equal to the default, by hand or by an older installer
+# or operator layer, is removed.
+drop_if_default() {
+    local key="$1" default="$2" val
+    bash "$ENV_MGR" exists "$key" "$ENV_FILE" 2>/dev/null || return 0
+    val="$(get_env_value "$key")"
+    [ "${val%/}" = "$default" ] || [ -z "$val" ] || return 0
+    bash "$ENV_MGR" delete "$key" "$ENV_FILE"
+    echo "Dropped $key (default $default)"
+    FIXED=1
+}
+drop_if_default DATA_ROOT /DATA
+drop_if_default PUID 1000
+drop_if_default PGID 1000
 ensure_default "MESH_AUTO_UPDATE" "true"
 
 # Dead value, not a preference: CasaOS is not in this template's compose file, so

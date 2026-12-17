@@ -110,9 +110,8 @@ lookup)
     require_running
     # The bouncer's view: decisions that apply to the address, ranges included.
     key="$(get_stack_env_value GUARD_BOUNCER_KEY "$GUARD_DIR/.stack.env")"
-    port="$(get_env_value MESH_GUARD_LAPI_PORT)"
     body="$(curl -sf --max-time 10 -H "X-Api-Key: $key" \
-        "http://127.0.0.1:${port:-8089}/v1/decisions?ip=$1")" || { echo "Local API unreachable" >&2; exit 1; }
+        "http://127.0.0.1:8089/v1/decisions?ip=$1")" || { echo "Local API unreachable" >&2; exit 1; }
     printf '%s' "${body:-null}" | jq -c --arg ip "$1" \
         '{ip: $ip, bans: [(. // [])[] | {id, value, scope, origin, scenario, type, duration}]}'
     ;;

@@ -14,8 +14,8 @@
 #           a one-click return to the same source.
 #
 # The deprecated MESH_TEMPLATE_URL / MESH_UPDATE_CHANNEL are dropped on every
-# switch: mesh_template_url() reads them after UPDATE_URL, so a stale one would
-# only resurface if UPDATE_URL were ever cleared.
+# switch. Nothing reads them any more (ensure-env-valid.sh folds a leftover into
+# UPDATE_URL); this only tidies the .env.
 #
 # Only writes .env. Nothing is downloaded here; the next self-check (nightly, or
 # "Update now" in the console) syncs from the new source.

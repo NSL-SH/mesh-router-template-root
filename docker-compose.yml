@@ -1,26 +1,5 @@
 name: mesh
 
-# =============================================================================
-# TRANSITION SHIM — remove one release after the key rename has rolled out.
-#
-# ${PROVIDER_STR:-${PROVIDER}} below reads the new key name and falls back to the
-# old one.
-#
-# Why it is needed: on a box updating FROM a pre-rename template, the running
-# self-check copies this compose file into place and brings the stack up in the
-# SAME cycle — but the rename migration cannot have run yet (the old
-# ensure-template-sync.sh has no migration support; it only gains it by
-# installing the very tree that contains this file). Without the fallback, that
-# cycle starts mesh-router-agent and -tunnel with an EMPTY provider string. The
-# public URLs keep answering for the ~600s route TTL and then the box goes dark
-# until the next nightly cycle — up to 24h. Observed on a real update before
-# this shim existed.
-#
-# The rename lands on the following cycle, via the migration and the
-# heal_renamed_key fallback in ensure-env-valid.sh. Once every supported box has
-# been through that, drop the `:-${OLD}` halves.
-# =============================================================================
-
 # BOUNDED CONTAINER LOGS. Docker's default json-file driver never rotates, and
 # no daemon.json is assumed on the host: mesh-router-caddy alone reached 2.3 GB
 # in twelve days on a test box. 3 x 10 MB per container; a change here recreates
@@ -46,7 +25,7 @@ services:
       net.ipv4.ip_forward: "1"
       net.ipv4.conf.all.src_valid_mark: "1"
     environment:
-      - PROVIDER=${PROVIDER_STR:-${PROVIDER}}
+      - PROVIDER=${PROVIDER_STR}
       - ROUTING_TARGET_HOST=mesh-router-caddy
       # Dual-port support for transparent HTTP/HTTPS routing
       - ROUTING_TARGET_PORT_HTTPS=443
@@ -64,7 +43,7 @@ services:
     restart: unless-stopped
     logging: *logging
     environment:
-      - PROVIDER=${PROVIDER_STR:-${PROVIDER}}
+      - PROVIDER=${PROVIDER_STR}
       - PUBLIC_IP=${PUBLIC_IP}
       # Register <ip-dashed>.${IP_ZONE} routes (mesh-router-nameserver). Empty: the zone
       # the backend publishes (newer agents); with none, no direct route.
@@ -145,7 +124,7 @@ services:
       - DEFAULT_SERVICE_PORT=${DEFAULT_SERVICE_PORT:-80}
       # the box identity: asks the backend whether the zone is delegated, and is the
       # acme-dns credential for the zone's DNS-01 certificates (entrypoint, BOX ZONE)
-      - PROVIDER_STR=${PROVIDER_STR:-${PROVIDER:-}}
+      - PROVIDER_STR=${PROVIDER_STR}
       # on: the access log goes to mesh-router-agent (udp/5140) for usage reporting
       # (entrypoint, USAGE); off: no access log at all. Same key as the agent's.
       - MESH_USAGE_REPORT=${MESH_USAGE_REPORT:-on}
@@ -173,7 +152,7 @@ services:
       # (host "smtp") and POSTs each email to {backend_url}/router/api/email/send with
       # "userid:signature" as the Bearer credential. mesh-router-backend verifies it and sends
       # from <app>.<user-domain>@<server-domain> (e.g. vaultwarden.alice@nsl.sh).
-      - RELAY_CREDENTIAL=${PROVIDER_STR:-${PROVIDER}}
+      - RELAY_CREDENTIAL=${PROVIDER_STR}
       - SMTP_PORT=587
     expose:
       - "587"
