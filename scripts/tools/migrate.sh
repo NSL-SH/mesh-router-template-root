@@ -591,6 +591,12 @@ check_cancel() {
 #   -x            never cross into another filesystem (FUSE, NFS, bind mounts)
 #   --numeric-ids ownership by number: the target has no matching user names yet
 #   exit 24       files vanished while copying - normal with apps still running
+#   boot.json     Maison's record of this server's boot (internal/bootstate), never
+#                 carried: Maison runs through the copy, so the record goes over
+#                 still "running, not stopped cleanly", and the target - another boot
+#                 ID - would report "the server stopped without shutting down" after
+#                 every migration. Excluded, the target keeps its own record (or none:
+#                 a first start, no verdict); --delete leaves excluded files alone.
 # Progress (--info=progress2) feeds status.json every 2s; a cancel kills rsync.
 rsync_copy() {
     local step="$1"; shift
@@ -600,7 +606,8 @@ rsync_copy() {
     (
         exec rsync -aHAXS -x --numeric-ids --partial --info=progress2,stats2 \
             --rsync-path='sudo -n rsync' -e "ssh ${SSH_OPTS[*]}" \
-            --exclude='/AppData/mesh/data/migrate/' "$@" \
+            --exclude='/AppData/mesh/data/migrate/' \
+            --exclude='/AppData/maison/boot.json' --exclude='/AppData/maison/boot.json.partial' "$@" \
             "${DATA_ROOT:-/DATA}/" "$TARGET_USER@$(rsync_host):${DATA_ROOT:-/DATA}/"
     ) >"$out" 2>"$err" &
     pid=$!
