@@ -160,7 +160,7 @@ immediately instead of restarting stacks mid-copy. No new lock mechanism is need
 | `online_copy` | serving | rsync `DATA_ROOT` (minus `data/migrate/`) |
 | `prepare_target` | serving | install Docker from the copied tree, `docker compose pull` of every project, on the target |
 | `stop_apps` | down | stop user apps on the source (platform stacks keep running) |
-| `offline_copy` | down | rsync delta with `--delete`; then the user apps' named volumes, host `tar` streamed between the two volumes' `Mountpoint`s (any Docker data-root, no image pull) |
+| `offline_copy` | down | rsync delta with `--delete`; then the user apps' named volumes and `mesh_certs` (the target's Caddy needs it while routing is held), host `tar` streamed between the two volumes' `Mountpoint`s (any Docker data-root, no image pull) |
 | `target_up` | down | write the **routing hold** on the target, then run its `self-check.sh` over SSH: Docker, public IP, stacks up, **no route published** |
 | `start_apps` | down | `compose up -d` of each user app on the target; failures reported, not fatal |
 | `verify_target` | down | `mesh-console-<domain>/api/health` answers at the target IP (pinned with `--resolve`), before any cutover |

@@ -76,7 +76,8 @@ services:
     volumes:
       # Named volumes, not AppData (doc/volumes.md): the certificate and key are
       # re-fetched at every agent start, and the usage state is a counter. Neither is
-      # backed up nor carried by a migration. Until 2026-12 both were data/certs and
+      # backed up. A migration carries certs (tools/migrate.sh CARRIED_PLATFORM_VOLUMES:
+      # the target's Caddy needs them while the routing hold keeps the agent down). Until 2026-12 both were data/certs and
       # data/usage, copied across by migrations/2026-12-17-01-semi-transient-volumes.sh.
       - certs:/app/data
       # Read-write: this is where the agent WRITES the CA, per CA_CERT_PATH above.

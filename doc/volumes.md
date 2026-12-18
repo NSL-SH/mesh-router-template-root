@@ -64,7 +64,7 @@ later release removes them).
 | Stack | Path / volume | Kind | Mount | Backed up |
 |---|---|---|---|---|
 | mesh | `Caddyfile` | rendered config | bind `:ro` | no (stack skips) |
-| mesh | `mesh_certs` | semi-transient (agent cert + key, re-fetched at start) | named volume, read by Caddy and Mesh Console | no |
+| mesh | `mesh_certs` | semi-transient (agent cert + key, re-fetched at start); **carried by a migration**, the target's Caddy needs it while the routing hold keeps the agent down | named volume, read by Caddy and Mesh Console | no |
 | mesh | `mesh_usage` | semi-transient (usage-report state) | named volume, read by Mesh Console | no |
 | mesh | `mesh_caddy-config` | semi-transient (Caddy's autosave) | named volume | no |
 | mesh | `mesh_mesh-console-gate-data` | semi-transient (sessions) | named volume | no |

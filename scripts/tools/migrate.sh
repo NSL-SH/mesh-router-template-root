@@ -134,6 +134,15 @@ SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes
 
 is_platform() { [[ ",$PLATFORM," == *",$1,"* ]]; }
 
+# Platform volumes are semi-transient and stay behind (doc/volumes.md), except
+# these, which the target needs during target_up: the routing hold keeps the agent
+# down, so nothing re-fetches the box's certificate there, and Caddy does not start
+# without /certs/cert.pem (staging demo, 2026-12-18). The certificate is the
+# domain's, so it is valid on the target. A bind under AppData until 2026-12-17,
+# carried by the rsync like the rest.
+CARRIED_PLATFORM_VOLUMES="mesh_certs"
+is_carried_platform_volume() { [[ " $CARRIED_PLATFORM_VOLUMES " == *" $1 "* ]]; }
+
 # The user apps on this box: AppData folders with a compose file that are not
 # platform stacks.
 user_apps() {
@@ -649,7 +658,8 @@ step_stop_apps() {
 }
 
 # Named volumes of the user apps (compose-labelled, local driver, no driver
-# options - an NFS or bind-backed volume is the app's own business). Streamed by
+# options - an NFS or bind-backed volume is the app's own business), plus the
+# platform volumes the target needs up front (CARRIED_PLATFORM_VOLUMES). Streamed by
 # host tar between the two Mountpoints: works whatever Docker's data-root, and
 # needs no image pull.
 step_offline_copy() {
@@ -659,7 +669,7 @@ step_offline_copy() {
         [ -n "$name" ] || continue
         [ "$driver" = "local" ] || continue
         [ "$opts" = "null" ] || [ "$opts" = "{}" ] || continue
-        is_platform "$project" && continue
+        is_platform "$project" && ! is_carried_platform_volume "$name" && continue
         check_cancel || return 1
         src="$(docker volume inspect -f '{{.Mountpoint}}' "$name")"
         dst="$(remote_fn 60 r_create_volume "$name" "$project" "$short" </dev/null)" \
