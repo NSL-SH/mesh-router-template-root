@@ -97,19 +97,6 @@ This password is yours alone. The box has no app-wide password any more: the old
 `DEFAULT_PWD` / `$APP_DEFAULT_PASSWORD` is retired, and each app generates its own
 secrets (see "Retired: `DEFAULT_PWD`" below).
 
-## Usage
-
-Variables are replaced by mesh-dashboard when generating user configurations:
-
-```javascript
-const userConfig = template
-  .replace('%PROVIDER_STR%', `${backendUrl},${userId},${signature}`)
-  .replace('%PUBLIC_IP%', userPublicIp)
-  .replace('%REF_DOMAIN%', `${username}.${serverDomain}`)
-  .replace('%DATA_ROOT%', '/data')
-  .replace('%EMAIL%', userEmail);
-```
-
 ## Update channels
 
 Installs follow an **update channel** — a branch of this repo:
