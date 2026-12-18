@@ -532,7 +532,7 @@ ask_yes_no() {
 # email in the interview below, a new key's words last (the screen is cleared after
 # them), then the summary and the one confirmation. Nothing is claimed before it.
 # ---------------------------------------------------------------------------
-NSL_CLI_IMAGE="${NSL_CLI_IMAGE:-ghcr.io/nsl-sh/nsl-cli:2.1.1}"
+NSL_CLI_IMAGE="${NSL_CLI_IMAGE:-ghcr.io/nsl-sh/nsl-cli:3.2.0}"
 KEY_FLOW=false
 KEY_REUSE=false
 KEY_WORDS=""
@@ -565,7 +565,7 @@ key_prepare() {
 # KEY_WORDS (existing key), KEY_NAME, DOMAIN, and KEY_REUSE + PROVIDER_STR when the key
 # already owns the name.
 key_interview() {
-  local choice="" key_id="" key_domain="" avail="" owner="" str="" sig=""
+  local choice="" key_pub="" key_domain="" avail="" owner="" str="" sig=""
   echo "No existing installation found: this is a first install on ${KEY_SERVER_DOMAIN}."
   echo ""
   if [[ -z "$KEY_MODE" ]]; then
@@ -585,12 +585,13 @@ key_interview() {
       # words: any case and spacing; a dashboard-era key is one base36 word, case kept
       KEY_WORDS="$(printf '%s' "$KEY_WORDS" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//')"
       [[ "$KEY_WORDS" == *' '* ]] && KEY_WORDS="$(printf '%s' "$KEY_WORDS" | tr 'A-Z' 'a-z')"
-      key_id="$(printf '%s' "$KEY_WORDS" | nsl_cli recover --json 2>/dev/null | json_field userid || true)"
-      [[ -n "$key_id" ]] && break
+      key_pub="$(printf '%s' "$KEY_WORDS" | nsl_cli recover --json 2>/dev/null | json_field pubkey || true)"
+      [[ -n "$key_pub" ]] && break
       echo "  That is not a valid key (24 words from the nsl list, or a dashboard key). Again."
     done
-    # a key that claimed its name with this installer: suggest that name
-    key_domain="$(curl -sS --max-time 15 "$BACKEND/router/api/domain/$key_id" 2>/dev/null | json_field domainName || true)"
+    # the name this key already holds, if any: suggest it (owner ids are random, so the
+    # backend looks the key up; an older backend without the lookup just suggests nothing)
+    key_domain="$(curl -sS --max-time 15 "$BACKEND/router/api/owner/v1/key/$key_pub" 2>/dev/null | json_field domainName || true)"
     echo "  Key accepted.$([[ -n "$key_domain" ]] && printf ' It owns %s.%s.' "$key_domain" "$KEY_SERVER_DOMAIN")"
     [[ -z "$KEY_NAME" && -n "$key_domain" ]] && KEY_NAME="$key_domain"
   fi
