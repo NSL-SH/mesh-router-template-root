@@ -7,7 +7,11 @@
 #
 # crowdsecurity/http-admin-interface-probing: replaced by nsl/http-admin-interface-probing
 # (scenarios/), which counts 404s only. Same reasoning.
+#
+# crowdsecurity/http-probing: replaced by nsl/http-probing (scenarios/), the same rule
+# with room for 30 paths instead of 10. Same reasoning.
 simulation: false
 exclusions:
   - crowdsecurity/http-crawl-non_statics
   - crowdsecurity/http-admin-interface-probing
+  - crowdsecurity/http-probing

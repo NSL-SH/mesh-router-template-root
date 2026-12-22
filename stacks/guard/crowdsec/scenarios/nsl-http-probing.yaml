@@ -1,0 +1,30 @@
+# nsl/http-probing: crowdsecurity/http-probing with room for 30 paths instead of 10.
+# Installed by start.sh; the stock scenario runs in simulation beside it
+# (simulation.yaml), so it still shows what it would have banned.
+#
+# Why: the stock scenario bans on more than 10 distinct paths answered 400/403/404 on one
+# host in a burst. One page load can do that: a dashboard asking for the icons of apps
+# removed since its last visit collected 21 404s in under a second and banned an owner as
+# they signed in (holyhorse, 2026-12-22). A scanner's list is longer: replayed on 9 days
+# of that box's log, 16 of the 22 sources the stock limit catches also go over 30.
+#
+# Unchanged from the stock scenario but the capacity.
+type: leaky
+name: nsl/http-probing
+description: "Detect site scanning/probing from a single ip"
+filter: "evt.Meta.service == 'http' && evt.Meta.http_status in ['404', '403', '400'] && evt.Parsed.static_ressource == 'false'"
+groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn"
+distinct: "evt.Meta.http_path"
+capacity: 30
+reprocess: true
+leakspeed: "10s"
+blackhole: 5m
+labels:
+  remediation: true
+  classification:
+    - attack.T1595
+  behavior: "http:scan"
+  label: "HTTP Probing"
+  spoofable: 0
+  service: http
+  confidence: 1

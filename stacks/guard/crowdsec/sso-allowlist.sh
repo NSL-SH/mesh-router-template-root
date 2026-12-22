@@ -32,6 +32,8 @@ LOG="${SSO_ACCESS_LOG:-/var/log/caddy/access.log}"
 HOST="${SSO_HOST:-}"
 LIST="${SSO_ALLOWLIST:-nsl-sso}"
 DAYS="${SSO_ALLOW_DAYS:-90}"
+# Seconds before each pass of lift_late_bans, one after the other.
+LIFT_DELAYS="${SSO_LIFT_DELAYS:-5 25}"
 
 # Maison's dashboard hosts, space- or comma-separated (ensure-guard-stack.sh). Empty:
 # the Maison signal is ignored and only SSO logins count.
@@ -58,6 +60,22 @@ v6_net() {
     for ((i = 0; i < n; i++)); do all+=(0); done
     all+=("${t[@]}")
     printf '%x:%x:%x:%x::/64' "$((16#${all[0]:-0}))" "$((16#${all[1]:-0}))" "$((16#${all[2]:-0}))" "$((16#${all[3]:-0}))"
+}
+
+# lift_late_bans <value>: delete the bans <value> has, again, shortly after it was
+# allowlisted. Adding a source deletes its bans, but only those already recorded: an
+# alert raised just before can have its ban written just after (holyhorse, 2026-12-22:
+# a sign-in, 11 missing icons on the first dashboard load, the source allowlisted, and
+# banned all the same within the second). Later alerts are dropped by the local API, so
+# only the ones in flight matter: two passes cover them.
+lift_late_bans() {
+    local wait
+    local -a sel=(--ip "$1")
+    [[ $1 == */* ]] && sel=(--range "$1" --contained)
+    for wait in $LIFT_DELAYS; do
+        sleep "$wait"
+        cscli decisions delete "${sel[@]}" >/dev/null 2>&1 || log "WARN: could not clear late bans of $1"
+    done
 }
 
 # Wait for the local API: CrowdSec's own start registers the hub, the bouncer and the
@@ -120,6 +138,8 @@ tail -n +1 -F "$LOG" 2>/dev/null |
         if cscli allowlists add "$LIST" "$value" -e "${hours}h" -d "$why $(date -u -d "@$ts" +%FT%TZ)" >/dev/null 2>&1; then
             EXPIRES[$value]=$until_ts
             log "$value allowlisted for ${hours}h ($why at $(date -u -d "@$ts" +%FT%TZ))"
+            # In the background, off the log pipe: the reader must not wait for it.
+            lift_late_bans "$value" </dev/null &
         else
             log "WARN: could not allowlist $value"
         fi

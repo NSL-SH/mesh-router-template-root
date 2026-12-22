@@ -4,12 +4,12 @@
 # counts decisions, not incidents: one scan that trips 2-3 scenarios at once already
 # climbs to 8-16 h, which suits a scanner.
 #
-# Scenarios that judge on refused requests alone start lower: 15 min, x4 on each repeat
-# (15m, 1h, 4h, 16h, 64h, then 7 days). These count failed answers on ordinary paths,
+# Scenarios that judge on refused requests alone start lower: 5 min, then 15 min, then
+# x4 on each repeat (5m, 15m, 1h, 4h, 16h, 64h, then 7 days). These count failed answers on ordinary paths,
 # which a real browser also collects (a signed-out admin page, a broken link, a client
 # whose session lapsed), so a first alert is weak evidence and a false one should cost a
 # person minutes, not hours (a 4 h ban on yunderalabs, 2026-12-07). A scanner keeps
-# coming back and reaches the 4 h rung on its third alert, the 7-day one on its sixth.
+# coming back and reaches the 4 h rung on its fourth alert, the 7-day one on its seventh.
 # The other scenarios match what no browser sends (.env, phpinfo, SQLi, CVE payloads,
 # SSH failures) and keep the 4 h start below. Same decision count for both: an address
 # banned by either climbs on the next.
@@ -27,11 +27,11 @@ name: nsl_ip_ban_refusals
 filters:
   - >-
     Alert.Remediation == true && Alert.GetScope() == "Ip" && Alert.GetScenario() in
-    ["nsl/http-admin-interface-probing", "nsl/http-crawl-non_statics", "crowdsecurity/http-probing"]
+    ["nsl/http-admin-interface-probing", "nsl/http-crawl-non_statics", "nsl/http-probing"]
 decisions:
   - type: ban
-    duration: 15m
-duration_expr: "GetDecisionsCount(Alert.GetValue()) >= 5 ? '168h' : ['15m', '1h', '4h', '16h', '64h'][GetDecisionsCount(Alert.GetValue())]"
+    duration: 5m
+duration_expr: "GetDecisionsCount(Alert.GetValue()) >= 6 ? '168h' : ['5m', '15m', '1h', '4h', '16h', '64h'][GetDecisionsCount(Alert.GetValue())]"
 on_success: break
 ---
 name: nsl_ip_ban

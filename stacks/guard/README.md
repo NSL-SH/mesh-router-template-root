@@ -25,10 +25,10 @@ ranges and `MESH_GUARD_EXEMPT`. Design: the PCS edge-protection study
 
 A ban lasts 4 h, doubling on each repeat within CrowdSec's 7-day memory, capped at 7 days
 (`crowdsec/profiles.yaml`). The scenarios that judge on refused requests alone
-(`nsl/http-admin-interface-probing`, `nsl/http-crawl-non_statics`, `crowdsecurity/http-probing`)
-start at 15 min instead, x4 on each repeat (15 min, 1 h, 4 h, 16 h, 64 h, 7 days): a browser
+(`nsl/http-admin-interface-probing`, `nsl/http-crawl-non_statics`, `nsl/http-probing`)
+start at 5 min instead (5 min, 15 min, 1 h, 4 h, 16 h, 64 h, 7 days): a browser
 collects refusals too, so a false first ban costs minutes, and a scanner, which comes back,
-reaches 4 h on its third. A simulated alert records no decision, so it does not climb the ladder.
+reaches 4 h on its fourth. A simulated alert records no decision, so it does not climb the ladder.
 
 **HTTP bans are for refused requests, never for successful ones**, as fail2ban's web jails and
 WAF rate rules do it. The one hub scenario that counted successes,
@@ -49,6 +49,14 @@ of API calls, each answered 403: opening Ghost's `/ghost/` before signing in ban
 `nsl/http-admin-interface-probing`, which counts 404s only; on that box's week of alerts it
 keeps all 13 scanners and drops the one false ban. Attacking the login behind a 403 is the
 brute-force scenarios' job. Its bans stay on the box as well.
+
+**A page may miss a few things at once.** `crowdsecurity/http-probing` bans on more than 10
+distinct paths answered 400/403/404 on one host in a burst. A dashboard asking for the icons of
+apps removed since its last visit banned an owner as they signed in (holyhorse, 2026-12-22: 21
+missing icons in one load). It runs in simulation, replaced by `nsl/http-probing`: the same rule
+with room for 30. Replayed on 9 days of that box's log, about three quarters of the sources the
+stock limit catches still go over it; the others are short scans and two signed-in users. Its
+bans stay on the box as well.
 
 ## The fleet list
 
@@ -74,7 +82,9 @@ an SSO login on this box, for 90 days after its last login, an IPv6 one
 as its /64. `crowdsec/sso-allowlist.sh`, run beside CrowdSec, reads it from the access log: a
 `GET /callback` answered 303 on `auth-${DOMAIN}`, which Dex returns only for a finalized login
 (Authelia or Yundera Login alike). Adding a source deletes its bans, so an owner banned on the
-direct path gets back in by signing in through the gateway name. Per box, never reported.
+direct path gets back in by signing in through the gateway name. The reader deletes them again
+5 s and 30 s later, for a ban that was being written while the source was added. Per box, never
+reported.
 
 A gate keeps its session for 30 days without going back to Dex, so the login alone records a
 source about once a month. The same list therefore also takes **signed-in Maison requests**:
