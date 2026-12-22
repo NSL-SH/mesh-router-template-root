@@ -153,7 +153,7 @@ services:
       - mesh-router-agent
 
   smtp:
-    image: ghcr.io/nsl-sh/mail-gateway:1.1.0
+    image: ghcr.io/nsl-sh/mail-gateway:2.1.0
     container_name: smtp
     hostname: smtp
     cpu_shares: 70
@@ -166,13 +166,24 @@ services:
       # from <app>.<user-domain>@<server-domain> (e.g. vaultwarden.alice@nsl.sh).
       - RELAY_CREDENTIAL=${PROVIDER_STR}
       - SMTP_PORT=587
+      # Where notifications (POST http://notification:8080/notify) are emailed. SMTP_TO
+      # diverts them as it does Maison's mail.
+      - OWNER_EMAIL=${SMTP_TO:-${EMAIL}}
+    # Idle it uses about 35 MB; a 10 MB mail or a notification being sent adds to that.
+    mem_limit: 256m
     expose:
       - "587"
+      - "8080"
     volumes:
       # Delivery stats for the Email page of Mesh Console (mail-gateway >= 1.1.0).
       - smtp-data:/data
+      # Notification channels, with their tokens, and the queue: the owner's settings, so a
+      # bind mount (doc/volumes.md). ensure-stack-up.sh creates it for uid 1000.
+      - ${DATA_ROOT:-/DATA}/AppData/mesh/notification:/notification
     networks:
-      pcs: null
+      pcs:
+        aliases:
+          - notification
 
   # =============================================================================
   # MESH CONSOLE - the stack's web UI (github.com/NSL-SH/mesh-console)

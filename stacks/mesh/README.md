@@ -27,7 +27,7 @@ it to `${DATA_ROOT}/AppData/mesh/README.md` on every sync.
 | `mesh-router-agent` | `mesh-router-agent` | `pcs` | Registers direct routes (`<ip>.${IP_ZONE}`) with the backend. Writes the mesh cert, key and CA |
 | `mesh-router-tunnel` | `mesh-router-tunnel` | `pcs` | WireGuard tunnel to the gateway for NAT traversal. Forwards to Caddy on 80/443 |
 | `mesh-router-caddy` | `mesh-router-caddy` | `pcs` | Caddy + caddy-docker-proxy. **The only service publishing host ports** (80, 443) |
-| `smtp` | `mail-gateway` | `pcs` | SMTP on `587` for apps; relays each mail to the backend |
+| `smtp` | `mail-gateway` | `pcs` (also as `notification`) | SMTP on `587` for apps; relays each mail to the backend. `POST /notify` on `8080` for notifications to the owner |
 | `mesh-console` | `appshield` | `pcs` | AppShield gate, the only public route to the console. Admins only |
 | `mesh-console-app` | `mesh-console` | `pcs` | Console backend. Holds the Docker socket, reads the mesh root `:ro` |
 
@@ -150,6 +150,14 @@ message to `<backend_url>/router/api/email/send` with `userid:signature` from
 `<app>.<user-domain>@<server-domain>`. Delivery stats for Mesh Console's Email page are
 kept in the `mesh_smtp-data` volume. Authelia's password-reset mail goes through this
 relay too.
+
+### Notifications
+
+The same container answers as `notification:8080`: anything on `pcs` can `POST /notify`, and the
+owner gets it by email (`SMTP_TO`, else `EMAIL`) or on the channels they added. The channels and
+their tokens are in `AppData/mesh/notification`, a bind mount: it is the owner's configuration.
+They are managed with `docker exec smtp /app/mail-gateway channels`; see the mail-gateway README.
+Mail sent by apps over SMTP does not go through channels.
 
 ## Mesh Console
 

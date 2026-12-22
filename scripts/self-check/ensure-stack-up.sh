@@ -87,6 +87,12 @@ fi
 # volumes; on an older one they keep the pre-move copy, which nothing reads.
 mkdir -p "$MESH_ROOT/data/certs" "$MESH_ROOT/data/usage"
 
+# Notification channels of the `smtp` service, which runs as uid 1000. Created here
+# because Docker would create it root-owned. The channels hold tokens: no other access.
+mkdir -p "$MESH_ROOT/notification"
+chown 1000:1000 "$MESH_ROOT/notification"
+chmod 700 "$MESH_ROOT/notification"
+
 FAILED=0
 
 # Mesh Console (mesh-console / mesh-console-app): the gate signs an identity
