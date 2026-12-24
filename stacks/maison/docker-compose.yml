@@ -246,7 +246,7 @@ services:
       # mesh-router-backend, which relays via SendGrid — so the backup key
       # traverses the mesh operator's infrastructure in plaintext.
       #
-      # FROM/TO are left unset: Maison falls back to noreply@${APP_DOMAIN} and to
+      # FROM/TO are left unset: Maison falls back to maison@${APP_DOMAIN} and to
       # ${APP_EMAIL} from .env.app, which ensure-maison-stack.sh rewrites on every
       # self-check. Set SMTP_TO in the mesh .env only to divert the mail somewhere
       # other than the owner.

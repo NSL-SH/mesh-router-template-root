@@ -120,7 +120,7 @@ notifier:
     # The mail-gateway container already in this stack: plaintext, no auth,
     # reachable only on the internal `pcs` network.
     address: 'smtp://smtp:587'
-    sender: '${MAIL_SENDER_NAME} <noreply@${DOMAIN}>'
+    sender: '${MAIL_SENDER_NAME} <authelia@${DOMAIN}>'
     subject: '[${MAIL_SUBJECT_TAG}] {title}'
     # The relay does not advertise STARTTLS or accept TLS — force plaintext.
     disable_require_tls: true
